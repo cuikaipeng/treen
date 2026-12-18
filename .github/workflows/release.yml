@@ -28,8 +28,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            VER="${GITHUB_REF_NAME#v}"
+            python3 - "$VER" <<'PY' > /tmp/release-notes.md
+          import re, sys
+          ver = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^##\s+\[?{re.escape(ver)}\]?[^\n]*\n(.*?)(?=^##\s+|\Z)", text, re.M | re.S)
+          body = m.group(1).strip() if m else ""
+          out = []
+          if body:
+              out.append("## What's New\n")
+              out.append(body)
+          out.append("\n## Installation Notes\n")
+          out.append("- **macOS**: Release builds are currently ad-hoc signed (not notarized with an Apple Developer ID). After dragging `Treen.app` into `/Applications`, run `xattr -cr /Applications/Treen.app` in Terminal if Gatekeeper blocks the first launch.")
+          out.append("- **Windows**: Download and run the `treen-setup-*.exe` installer (`amd64` or `arm64`).")
+          out.append("- **Linux**: Choose `.deb`, `.rpm`, `.AppImage`, `.tar.gz`, or run `install.sh`.")
+          print("\n".join(out).strip() + "\n")
+          PY
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+              --draft --verify-tag --title "Treen $GITHUB_REF_NAME" --notes-file /tmp/release-notes.md
           fi
 
   build:
