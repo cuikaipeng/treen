@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: |
+          go vet ./...
+          go tool mygo vet .
+
+      - name: Test
+        env:
+          CGO_ENABLED: "0"
+        run: go test -timeout 120s ./...
+
+      - name: Cross-compile desktop targets
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -e
+          for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            ext=""
+            [ "$GOOS" = "windows" ] && ext=".exe"
+            echo "Building $target..."
+            GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags="-s -w" -o "/tmp/treen-${GOOS}-${GOARCH}${ext}" .
+          done

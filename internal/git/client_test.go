@@ -1,0 +1,206 @@
+package git
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func initTestRepo(t *testing.T) (*Client, string) {
+	t.Helper()
+	ctx := context.Background()
+	c := New()
+	dir := t.TempDir()
+	if err := c.Init(ctx, dir, "main", false, ""); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if _, _, err := c.run(ctx, dir, "", "config", "user.name", "Ada Lovelace"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.run(ctx, dir, "", "config", "user.email", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.run(ctx, dir, "", "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	return c, dir
+}
+
+func TestWorkflowStatusCommitDiffUndo(t *testing.T) {
+	ctx := context.Background()
+	c, dir := initTestRepo(t)
+
+	// Unborn repo returns clean empty log.
+	st, err := c.Status(ctx, dir)
+	if err != nil {
+		t.Fatalf("status unborn: %v", err)
+	}
+	if !st.Unborn || st.Branch != "main" {
+		t.Fatalf("expected unborn main, got %+v", st)
+	}
+	if commits, err := c.Log(ctx, dir, 10, ""); err != nil || len(commits) != 0 {
+		t.Fatalf("expected empty log, got %v %v", commits, err)
+	}
+
+	// Create two files including a non-ASCII filename.
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "笔记.md"), []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err = c.Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Files) != 2 {
+		t.Fatalf("expected 2 untracked files, got %+v", st.Files)
+	}
+
+	// Commit only hello.txt on an unborn branch.
+	var hello ChangedFile
+	for _, f := range st.Files {
+		if f.Path == "hello.txt" {
+			hello = f
+		}
+	}
+	if err := c.CommitChanges(ctx, dir, "Add hello", "First line", []ChangedFile{hello}, false, false, true); err != nil {
+		t.Fatalf("partial commit: %v", err)
+	}
+
+	st, err = c.Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Unborn || len(st.Files) != 1 || st.Files[0].Path != "笔记.md" {
+		t.Fatalf("expected only 笔记.md remaining, got %+v", st.Files)
+	}
+
+	// Modify hello.txt and check WorkingDiff.
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("one\nTWO\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.WorkingDiff(ctx, dir, ChangedFile{Path: "hello.txt", Status: StatusModified}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.OldText != "one\ntwo\n" || d.NewText != "one\nTWO\nthree\n" || d.Additions != 2 || d.Deletions != 1 {
+		t.Fatalf("unexpected diff: %+v", d)
+	}
+
+	// Commit all, amend, inspect log & commit files, then undo.
+	st, _ = c.Status(ctx, dir)
+	if err := c.CommitChanges(ctx, dir, "Update hello and note", "", st.Files, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CommitChanges(ctx, dir, "Update hello & note", "Amended body", nil, false, true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	commits, err := c.Log(ctx, dir, 10, "")
+	if err != nil || len(commits) != 2 {
+		t.Fatalf("expected 2 commits, got %d (%v)", len(commits), err)
+	}
+	if commits[0].Subject != "Update hello & note" || commits[0].Body != "Amended body" {
+		t.Fatalf("unexpected head commit: %+v", commits[0])
+	}
+	cfiles, err := c.CommitFiles(ctx, dir, commits[0].Hash)
+	if err != nil || len(cfiles) != 2 {
+		t.Fatalf("expected 2 commit files, got %+v (%v)", cfiles, err)
+	}
+
+	if err := c.UndoLastCommit(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	commits, _ = c.Log(ctx, dir, 10, "")
+	if len(commits) != 1 {
+		t.Fatalf("expected 1 commit after undo, got %d", len(commits))
+	}
+
+	// Discard changes restores clean tree.
+	if err := c.DiscardAll(ctx, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = c.Status(ctx, dir)
+	if len(st.Files) != 0 {
+		t.Fatalf("expected clean tree, got %+v", st.Files)
+	}
+}
+
+func TestBranchesAndStash(t *testing.T) {
+	ctx := context.Background()
+	c, dir := initTestRepo(t)
+	_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644)
+	if err := c.CommitChanges(ctx, dir, "init", "", []ChangedFile{{Path: "a.txt"}}, true, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.CreateBranch(ctx, dir, "feat/ui", "", true); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644)
+	if err := c.StashPush(ctx, dir, "wip", true); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := c.Status(ctx, dir)
+	if len(st.Files) != 0 || st.StashCount != 1 {
+		t.Fatalf("expected clean tree with 1 stash, got files=%d stash=%d", len(st.Files), st.StashCount)
+	}
+	if err := c.StashPop(ctx, dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CommitChanges(ctx, dir, "add b", "", []ChangedFile{{Path: "b.txt"}}, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Checkout(ctx, dir, "main", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Merge(ctx, dir, "feat/ui"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteBranch(ctx, dir, "feat/ui", false); err != nil {
+		t.Fatal(err)
+	}
+	branches, err := c.Branches(ctx, dir)
+	if err != nil || len(branches) != 1 || branches[0].Name != "main" {
+		t.Fatalf("unexpected branches: %+v (%v)", branches, err)
+	}
+}
+
+func TestParseGitHubRemoteAndIgnore(t *testing.T) {
+	cases := []struct {
+		in    string
+		owner string
+		repo  string
+		ok    bool
+	}{
+		{"https://github.com/egoist/mygo.git", "egoist", "mygo", true},
+		{"https://github.com/octocat/hello-world", "octocat", "hello-world", true},
+		{"git@github.com:example/treen.git", "example", "treen", true},
+		{"ssh://git@github.com/foo/bar.git", "foo", "bar", true},
+		{"https://gitlab.com/foo/bar.git", "", "", false},
+	}
+	for _, tc := range cases {
+		o, r, ok := ParseGitHubRemote(tc.in)
+		if o != tc.owner || r != tc.repo || ok != tc.ok {
+			t.Errorf("ParseGitHubRemote(%q) = (%q,%q,%v), want (%q,%q,%v)", tc.in, o, r, ok, tc.owner, tc.repo, tc.ok)
+		}
+	}
+	if got := RepoNameFromURL("git@github.com:egoist/mygo.git"); got != "mygo" {
+		t.Fatalf("RepoNameFromURL = %q", got)
+	}
+	dir := t.TempDir()
+	if err := AddToGitIgnore(dir, ".env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddToGitIgnore(dir, ".env"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if string(data) != ".env\n" {
+		t.Fatalf("unexpected .gitignore: %q", string(data))
+	}
+}

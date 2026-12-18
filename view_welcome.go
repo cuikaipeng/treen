@@ -1,0 +1,114 @@
+package main
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/cuikaipeng/treen/locales"
+)
+
+func (a *app) welcomeView() {
+	bar := ui.Current().TitleBar()
+
+	ui.Column().Style(stFill).Children(func() {
+		// Minimal drag bar when collapsed so the user can reopen sidebar or move window.
+		ui.Row().DragWindow().Style(
+			s.Width(s.Fill),
+			s.Height(48),
+			s.Padding(func() s.Edges {
+				left := float32(14)
+				if a.sidebarCollapsed.Get() && bar.Get().Left > 0 {
+					left = bar.Get().Left + 6
+				}
+				return s.Edges{Left: left, Right: 14}
+			}),
+			s.Align(s.Center),
+		).Children(func() {
+			ui.Show(a.sidebarCollapsed, func() {
+				ui.Button("").
+					Label(locales.ToggleSidebar).
+					Style(stIconBtn).
+					OnClick(a.toggleSidebar).
+					Children(func() { ui.Icon(icoSidebar).Style(stIcon15) })
+			})
+		})
+
+		ui.Column().Style(stGrow, s.Width(s.Fill), stCenter, s.Padding(32)).Children(func() {
+			ui.Column().Style(s.MaxWidth(440), s.Gap(16), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(
+					s.Width(48),
+					s.Height(48),
+					s.Radius(14),
+					stCenter,
+					s.Background(func() s.Color { return a.pal().brand }),
+					s.TextColor(func() s.Color {
+						if a.isDark() {
+							return s.Hex("#111110")
+						}
+						return s.Hex("#ffffff")
+					}),
+				).Children(func() {
+					ui.Icon(icoLogo).Style(s.Width(24), s.Height(24))
+				})
+
+				ui.Column().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(locales.NoRepositories).Style(
+						s.FontSize(22),
+						s.FontWeight(s.Bold),
+						s.LetterSpacing(-0.4),
+						s.TextColor(s.Palette.Text),
+					)
+					ui.Text(locales.NoRepositoriesHint).Style(
+						s.FontSize(13.5),
+						s.LineHeight(1.5),
+						s.TextAlign(s.Center),
+						s.TextColor(s.Palette.TextMuted),
+					)
+				})
+
+				ui.Row().Style(s.Gap(10), s.Margin(8, 0, 0, 0), s.Align(s.Center)).Children(func() {
+					ui.Button("").
+						Key("welcome-add-local").
+						Style(stPillPrimary).
+						OnClick(func() { a.openAddDialog(addTabLocal) }).
+						Children(func() {
+							ui.Icon(icoFolder).Style(stIcon14)
+							ui.Text(locales.AddLocal)
+						})
+
+					ui.Button("").
+						Key("welcome-clone").
+						Style(stPillBtn).
+						OnClick(func() { a.openAddDialog(addTabClone) }).
+						Children(func() {
+							ui.Icon(icoDownload).Style(stIcon14)
+							ui.Text(locales.CloneRepository)
+						})
+
+					ui.Button("").
+						Key("welcome-create").
+						Style(stPillBtn).
+						OnClick(func() { a.openAddDialog(addTabCreate) }).
+						Children(func() {
+							ui.Icon(icoPlus).Style(stIcon14)
+							ui.Text(locales.CreateRepository)
+						})
+				})
+			})
+		})
+	})
+}
+
+func (a *app) missingRepoView() {
+	ui.Column().Style(stGrow, s.Width(s.Fill), stCenter, s.Padding(32), s.Gap(12)).Children(func() {
+		ui.Icon(icoAlert).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Danger))
+		ui.Text(locales.MissingRepository).Style(s.FontSize(18), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+		ui.Text(func() string {
+			return locales.MissingRepositoryHint(a.activePath.Get())
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center), s.MaxWidth(420))
+		ui.Button("").
+			Style(stPillBtn, s.Margin(6, 0, 0, 0), s.TextColor(s.Palette.Danger)).
+			OnClick(func() { a.removeRepo(a.activePath.Peek()) }).
+			Children(func() { ui.Text(locales.RemoveFromTreen) })
+	})
+}

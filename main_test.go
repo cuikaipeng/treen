@@ -1,0 +1,512 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/cuikaipeng/treen/internal/git"
+	"github.com/cuikaipeng/treen/internal/github"
+)
+
+func makeDemoRepo(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.name", "Ada Lovelace")
+	run("config", "user.email", "ada@example.com")
+	run("config", "commit.gpgsign", "false")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# "+name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "-A")
+	run("commit", "-m", "Initial commit")
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	return dir
+}
+
+func waitUntil(t *testing.T, tt *ui.Tester, cond func() bool, desc string) {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Advance(16 * time.Millisecond)
+		if cond() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s; texts=%q", desc, tt.Texts())
+}
+
+func checkSignalHygiene(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Errorf("static effects: %v", se)
+	}
+	if dm := tt.DisposedMemos(); len(dm) > 0 {
+		t.Errorf("disposed memos: %v", dm)
+	}
+}
+
+func TestWelcomeAndSettingsAndLocale(t *testing.T) {
+	mygo.App.SetLocale("en")
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	a := newApp(statePath, true)
+	tt := ui.NewTester(a.view, 1280, 800)
+
+	if !tt.HasText("No repositories yet") {
+		t.Fatalf("expected welcome screen, got %q", tt.Texts())
+	}
+
+	// Default theme must be Frost ("frost").
+	if a.themeName.Peek() != themeFrost {
+		t.Fatalf("expected default theme %q, got %q", themeFrost, a.themeName.Peek())
+	}
+
+	// Open Settings and test switching across all 4 themes + Dark mode + Chinese.
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Appearance") {
+		t.Fatalf("expected Settings dialog, got %q", tt.Texts())
+	}
+	for _, tc := range []struct {
+		label string
+		want  string
+	}{
+		{"Ink", themeInk},
+		{"Graphite", themeGraphite},
+		{"Grove", themeGrove},
+		{"Frost", themeFrost},
+		{"Ink", themeInk},
+	} {
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatalf("click theme %s: %v", tc.label, err)
+		}
+		if a.themeName.Peek() != tc.want {
+			t.Fatalf("expected theme %s, got %s", tc.want, a.themeName.Peek())
+		}
+	}
+	if err := tt.Click("Dark"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("简体中文"); err != nil {
+		t.Fatal(err)
+	}
+	if a.locale.Peek() != "zh-Hans" {
+		t.Fatalf("expected locale signal zh-Hans, got %q", a.locale.Peek())
+	}
+	// In standalone ui.Tester (without mygo.App.Run), apply locale via tt.SetLocale.
+	tt.SetLocale("zh-Hans")
+	if !tt.HasText("外观") || a.themeName.Peek() != themeInk || !a.isDarkPeek() {
+		t.Fatalf("expected Chinese Ink dark, theme=%s dark=%v texts=%q", a.themeName.Peek(), a.isDarkPeek(), tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetLocale("en")
+	tt.Advance(16 * time.Millisecond)
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestRepoSwitchCommitHistoryAndBranches(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repoA := makeDemoRepo(t, "alpha")
+	repoB := makeDemoRepo(t, "beta")
+	if err := os.WriteFile(filepath.Join(repoA, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	a := newApp(statePath, true)
+	tt := ui.NewTester(a.view, 1280, 800)
+
+	if err := a.addRepoPath(repoA); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.addRepoPath(repoB); err != nil {
+		t.Fatal(err)
+	}
+
+	tt.Advance(16 * time.Millisecond)
+	// Switch back to alpha via the fixed sidebar.
+	if err := tt.Click("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return a.activePath.Peek() == repoA && len(a.status.Peek().Files) == 1 && tt.HasText("main.go")
+	}, "alpha status loaded with main.go")
+
+	// Type a commit summary and commit.
+	if err := tt.Click("Summary (required)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Add main.go")
+	if err := tt.Click("Commit to main"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && len(a.status.Peek().Files) == 0 && tt.HasText("Undo")
+	}, "commit completed and undo bar visible")
+
+	// Switch to History and inspect the new commit.
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return len(a.commits.Peek()) == 2 && tt.HasText("Add main.go")
+	}, "history populated")
+
+	// Switch back to Changes and undo the commit.
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && len(a.status.Peek().Files) == 1
+	}, "undo restored main.go")
+
+	// Create a new branch via the Branch popover.
+	if err := a.git.CreateBranch(context.Background(), repoA, "feat/sidebar", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Branches"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return tt.HasText("feat/sidebar")
+	}, "branch popover lists feat/sidebar")
+
+	// Open Add Repository dialog.
+	a.branchPopOpen.Set(false)
+	tt.Advance(16 * time.Millisecond)
+	if err := tt.Click("Add repository"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Repository URL") {
+		t.Fatalf("expected clone dialog, got %q", tt.Texts())
+	}
+
+	checkSignalHygiene(t, tt)
+}
+
+func makePNG(col color.RGBA, w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, col)
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func TestPhase2Flows(t *testing.T) {
+	mygo.App.SetLocale("en")
+	ctx := context.Background()
+	repo := makeDemoRepo(t, "phase2")
+
+	// Seed multi-line file and a PNG image.
+	notesPath := filepath.Join(repo, "notes.txt")
+	_ = os.WriteFile(notesPath, []byte("one\ntwo\nthree\nfour\nfive\nsix\n"), 0o644)
+	imgPath := filepath.Join(repo, "badge.png")
+	_ = os.WriteFile(imgPath, makePNG(color.RGBA{220, 60, 40, 255}, 16, 16), 0o644)
+
+	g := git.New()
+	if err := g.CommitChanges(ctx, repo, "Add notes and badge", "", []git.ChangedFile{{Path: "notes.txt"}, {Path: "badge.png"}}, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a second commit and a feature branch for compare & squash.
+	_ = os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("v1\n"), 0o644)
+	_ = g.CommitChanges(ctx, repo, "Add extra", "", []git.ChangedFile{{Path: "extra.txt"}}, true, false, false)
+	_ = g.CreateBranch(ctx, repo, "feat/compare", "", false)
+
+	// Modify top & bottom of notes.txt and update PNG.
+	_ = os.WriteFile(notesPath, []byte("ONE\ntwo\nthree\nfour\nfive\nSIX\n"), 0o644)
+	_ = os.WriteFile(imgPath, makePNG(color.RGBA{40, 160, 90, 255}, 24, 24), 0o644)
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 2 }, "two changes loaded")
+
+	// Select badge.png and verify 2-up image diff renders.
+	if err := tt.Click("badge.png"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return tt.HasText("Before") && tt.HasText("After")
+	}, "2-up image diff visible")
+
+	// Select notes.txt and stage only the first hunk.
+	if err := tt.Click("notes.txt"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && d.Path == "notes.txt" && !d.Image
+	}, "notes.txt diff loaded")
+	a.applyHunk(editor.DiffHunk{OldStart: 0, OldEnd: 1, NewStart: 0, NewEnd: 1}, "stage")
+	waitUntil(t, tt, func() bool {
+		return a.partialFiles.Peek()["notes.txt"] && tt.HasText("Staged") && tt.HasText("Unstaged")
+	}, "notes.txt partially staged")
+
+	// Stash everything, inspect in the collapsible Stashed changes panel, then drop.
+	a.stashAll()
+	waitUntil(t, tt, func() bool {
+		return len(a.status.Peek().Files) == 0 && a.status.Peek().StashCount == 1 && tt.HasText("Stashed changes")
+	}, "stash created and panel shown")
+	a.selectStash("stash@{0}")
+	waitUntil(t, tt, func() bool {
+		return len(a.stashFiles.Peek()) == 2 && tt.HasText("Restore")
+	}, "stash preview loaded")
+	a.dropStashRef("stash@{0}")
+	waitUntil(t, tt, func() bool {
+		return a.status.Peek().StashCount == 0 && a.selectedStash.Peek() == ""
+	}, "stash dropped")
+
+	// Open History, create a tag on HEAD, and inspect Tags tab.
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(a.commits.Peek()) == 3 }, "3 commits loaded")
+	a.openNewTagDialog("HEAD")
+	tt.Advance(16 * time.Millisecond)
+	a.newTagName.Set("v0.2.0")
+	a.submitCreateTag()
+	waitUntil(t, tt, func() bool { return tt.HasText("v0.2.0") }, "tag pill shown in history")
+
+	// Reorder top 2 commits on local-only branch.
+	topHash := a.commits.Peek()[0].Hash
+	if !a.canMoveCommit(topHash, +1) {
+		t.Fatalf("expected top commit movable down on local branch")
+	}
+	a.moveCommit(topHash, +1)
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && len(a.commits.Peek()) == 3 && a.commits.Peek()[0].Subject == "Add notes and badge"
+	}, "commits reordered")
+
+	// Multi-select top 2 commits and squash them.
+	cs := a.commits.Peek()
+	a.selectedCommits.Set(map[string]bool{cs[0].Hash: true, cs[1].Hash: true})
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("2 commits selected") {
+		t.Fatalf("expected squash bar, texts=%q", tt.Texts())
+	}
+	a.openSquashDialog()
+	tt.Advance(16 * time.Millisecond)
+	a.squashSummary.Set("Combined work")
+	a.submitSquash()
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && len(a.commits.Peek()) == 2 && a.commits.Peek()[0].Subject == "Combined work"
+	}, "commits squashed")
+
+	// Compare with feat/compare.
+	a.startCompare("feat/compare")
+	waitUntil(t, tt, func() bool {
+		return tt.HasText("Comparing with feat/compare") && len(a.compareBehind.Peek()) == 2
+	}, "compare bar shows behind commits")
+	a.clearCompare()
+	tt.Advance(16 * time.Millisecond)
+
+	// Repository settings dialog round-trip.
+	a.openRepoSettings()
+	waitUntil(t, tt, func() bool { return a.repoSettingsOpen.Peek() && tt.HasText("Repository settings") }, "repo settings opened")
+	a.repoSettingsIgnore.Set("*.tmp")
+	a.saveRepoSettings()
+	waitUntil(t, tt, func() bool { return !a.repoSettingsOpen.Peek() }, "repo settings closed")
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestPhase3Flows(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repo1 := makeDemoRepo(t, "one")
+	repo2 := makeDemoRepo(t, "two")
+	repo3 := makeDemoRepo(t, "three")
+	nonRepo := t.TempDir()
+
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	a := newApp(statePath, true)
+	tt := ui.NewTester(a.view, 1280, 800)
+
+	// Drop folders (mix of valid repos and a non-repo).
+	a.handleDroppedFiles([]string{nonRepo, repo1, repo2, repo3})
+	tt.Advance(16 * time.Millisecond)
+	if len(a.repos.Peek()) != 3 {
+		t.Fatalf("expected 3 repos after drop, got %d", len(a.repos.Peek()))
+	}
+
+	// Reorder three before one and assign groups.
+	a.moveRepoBefore(repo3, repo1)
+	a.openGroupDialog(repo2)
+	tt.Advance(16 * time.Millisecond)
+	a.groupDialogDraft.Set("Work")
+	a.saveRepoGroup()
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("Work") || !tt.HasText("Other") {
+		t.Fatalf("expected grouped sidebar sections, texts=%q", tt.Texts())
+	}
+
+	// Toggle auto-fetch interval and verify persistence round-trip.
+	a.setAutoFetchMinutes(15)
+	reloaded := newApp(statePath, true)
+	if reloaded.autoFetchMinutes.Peek() != 15 {
+		t.Fatalf("expected autoFetchMinutes=15, got %d", reloaded.autoFetchMinutes.Peek())
+	}
+	if r2 := reloaded.findRepo(repo2); r2 == nil || r2.group.Peek() != "Work" {
+		t.Fatalf("expected repo2 group Work persisted, got %+v", r2)
+	}
+
+	// Command palette open & execute command.
+	a.openCommandPalette()
+	tt.Advance(16 * time.Millisecond)
+	if !a.palette.Open.Peek() {
+		t.Fatalf("expected command palette open")
+	}
+	a.runCommand("cmd:theme-graphite")
+	a.palette.Open.Set(false)
+	tt.Advance(16 * time.Millisecond)
+	if a.themeName.Peek() != themeGraphite {
+		t.Fatalf("expected graphite theme after command, got %q", a.themeName.Peek())
+	}
+
+	// PR preview dialog with Markdown body and CI checks.
+	pr := github.PullRequest{
+		Number:       42,
+		Title:        "Add command palette",
+		Body:         "## Summary\n\n- Added `Cmd+K` palette\n- Added CI checks",
+		Draft:        true,
+		Additions:    120,
+		Deletions:    14,
+		ChangedFiles: 4,
+		UpdatedAt:    time.Now(),
+	}
+	pr.User.Login = "ada"
+	pr.Head.Ref = "feat/palette"
+	pr.Base.Ref = "main"
+	a.prChecks.Set(map[int]*github.CheckSummary{
+		42: {
+			State: "success", Total: 2, Passed: 2,
+			Checks: []github.CheckItem{
+				{Name: "unit-tests", State: "success", Conclusion: "success"},
+				{Name: "vet", State: "success", Conclusion: "success"},
+			},
+		},
+	})
+	a.openPRPreview(pr)
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("2/2 checks passed") || !tt.HasText("unit-tests") {
+		t.Fatalf("expected PR preview checks, texts=%q", tt.Texts())
+	}
+	a.closePRPreview()
+
+	// Device flow code card in Settings.
+	a.settingsOpen.Set(true)
+	a.deviceCode.Set(&github.DeviceCode{UserCode: "WXYZ-9876", VerificationURI: "https://github.com/login/device"})
+	a.deviceBusy.Set(true)
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("WXYZ-9876") {
+		t.Fatalf("expected device flow user code, texts=%q", tt.Texts())
+	}
+	a.cancelDeviceFlow()
+	// Updates tab in Settings: manual check + auto-check / auto-download toggles.
+	if err := tt.Click("Updates"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Check for updates") {
+		t.Fatalf("expected Updates settings pane, texts=%q", tt.Texts())
+	}
+	if err := tt.Click("Automatically check for updates"); err != nil {
+		t.Fatal(err)
+	}
+	if a.updateAutoCheck.Peek() {
+		t.Fatalf("expected updateAutoCheck toggled off")
+	}
+	if err := tt.Click("Automatically download and install"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.updateAutoDownload.Peek() {
+		t.Fatalf("expected updateAutoDownload toggled on")
+	}
+	if err := tt.Click("Check for updates"); err != nil {
+		t.Fatal(err)
+	}
+	if a.updateLastCheck.Peek().IsZero() {
+		t.Fatalf("expected manual check to update last check timestamp")
+	}
+	a.settingsOpen.Set(false)
+	tt.Advance(16 * time.Millisecond)
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestAllFourThemesLightAndDark(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repo := makeDemoRepo(t, "studio")
+	_ = os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n"), 0o644)
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 1 }, "app.go loaded")
+
+	for _, th := range themeCatalog {
+		for _, mode := range []string{"light", "dark"} {
+			a.setThemeName(th)
+			a.setAppearance(mode)
+			tt.Advance(16 * time.Millisecond)
+			if a.themeName.Peek() != th || a.isDarkPeek() != (mode == "dark") {
+				t.Fatalf("theme/mode mismatch: got %s/%v, want %s/%s", a.themeName.Peek(), a.isDarkPeek(), th, mode)
+			}
+			// Verify Changes <-> History switching works cleanly under every theme layout.
+			if err := tt.Click("History"); err != nil {
+				t.Fatalf("%s/%s click History: %v", th, mode, err)
+			}
+			tt.Advance(16 * time.Millisecond)
+			if err := tt.Click("Changes"); err != nil {
+				t.Fatalf("%s/%s click Changes: %v", th, mode, err)
+			}
+			tt.Advance(16 * time.Millisecond)
+		}
+	}
+
+	checkSignalHygiene(t, tt)
+}
