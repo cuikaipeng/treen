@@ -373,5 +373,9 @@
   "updateAvailableVersion": "Version {version} is available",
   "lastCheckedAt": "Last checked {when}",
   "neverChecked": "Not checked yet",
-  "updatesNote": "Checks automatically in the background once a day. Signed release builds update in place and relaunch."
+  "updatesNote": "Checks automatically in the background once a day. Signed release builds update in place and relaunch.",
+  "checkingGH": "Checking…",
+  "ghNotFound": "GitHub CLI (gh) was not found. Install it (e.g., brew install gh) and run gh auth login.",
+  "ghNotLoggedIn": "GitHub CLI (gh) is installed, but not signed in. Run gh auth login in Terminal first.",
+  "ghSignedInToast": "Signed in to GitHub as @{login}"
 }

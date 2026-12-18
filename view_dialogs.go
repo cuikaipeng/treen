@@ -754,63 +754,81 @@ func (a *app) settingsDiffSyncTab() {
 func (a *app) settingsGitHubTab() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
 		// Account status card.
-		ui.Row().Style(
+		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Padding(12, 14),
-			s.Gap(12),
-			s.Align(s.Center),
+			s.Gap(8),
 			s.Radius(11),
 			s.BorderWidth(1),
 			s.BorderColor(func() s.Color { return a.pal().hair }),
 			s.Background(func() s.Color { return a.pal().list }),
 		).Children(func() {
-			ui.Box().Style(
-				s.Width(32),
-				s.Height(32),
-				s.Radius(8),
-				stCenter,
-				s.Shrink(0),
-				s.Background(func() s.Color { return a.pal().pillBg }),
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Gap(12),
+				s.Align(s.Center),
 			).Children(func() {
-				ui.Icon(icoGitHub).Style(stIcon16, s.TextColor(s.Palette.Text))
-			})
-			ui.Column().Style(stGrowRow, s.Gap(2)).Children(func() {
-				ui.Text(func() string {
-					if u := a.ghUser.Get(); u != nil {
-						return locales.SignedInAs(u.Login)
-					}
-					return locales.NotSignedIn()
-				}).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-				ui.Show(func() bool { return a.ghUser.Get() != nil }, func() {
-					ui.Text(func() string {
-						switch a.ghSource.Get() {
-						case github.AuthGHCLI:
-							return locales.AuthViaGH()
-						case github.AuthDevice:
-							return locales.AuthViaDevice()
-						default:
-							return locales.AuthViaToken()
-						}
-					}).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+				ui.Box().Style(
+					s.Width(32),
+					s.Height(32),
+					s.Radius(8),
+					stCenter,
+					s.Shrink(0),
+					s.Background(func() s.Color { return a.pal().pillBg }),
+				).Children(func() {
+					ui.Icon(icoGitHub).Style(stIcon16, s.TextColor(s.Palette.Text))
 				})
+				ui.Column().Style(stGrowRow, s.Gap(2)).Children(func() {
+					ui.Text(func() string {
+						if u := a.ghUser.Get(); u != nil {
+							return locales.SignedInAs(u.Login)
+						}
+						return locales.NotSignedIn()
+					}).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+					ui.Show(func() bool { return a.ghUser.Get() != nil }, func() {
+						ui.Text(func() string {
+							switch a.ghSource.Get() {
+							case github.AuthGHCLI:
+								return locales.AuthViaGH()
+							case github.AuthDevice:
+								return locales.AuthViaDevice()
+							default:
+								return locales.AuthViaToken()
+							}
+						}).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+					})
+				})
+				ui.Show(
+					func() bool { return a.ghUser.Get() != nil },
+					func() {
+						ui.Button("").Style(stOutlineBtn, s.Height(28)).OnClick(a.signOutGitHub).Children(func() {
+							ui.Text(locales.SignOut)
+						})
+					},
+					func() {
+						ui.Button("").
+							Key("settings-detect-gh").
+							Style(stOutlineBtn, s.Height(28)).
+							Disabled(func() bool { return a.ghDetectBusy.Get() }).
+							OnClick(a.detectGitHubCLI).
+							Children(func() {
+								ui.Text(func() string {
+									if a.ghDetectBusy.Get() {
+										return locales.CheckingGH()
+									}
+									return locales.RecheckGH()
+								})
+							})
+					},
+				)
 			})
-			ui.Show(
-				func() bool { return a.ghUser.Get() != nil },
-				func() {
-					ui.Button("").Style(stOutlineBtn, s.Height(28)).OnClick(a.signOutGitHub).Children(func() {
-						ui.Text(locales.SignOut)
-					})
-				},
-				func() {
-					ui.Button("").Style(stOutlineBtn, s.Height(28)).OnClick(func() {
-						a.useGHCLI.Set(true)
-						a.saveState()
-						a.initGitHubAuth()
-					}).Children(func() {
-						ui.Text(locales.RecheckGH)
-					})
-				},
-			)
+			ui.Show(func() bool { return a.ghDetectErr.Get() != "" }, func() {
+				ui.Text(func() string { return a.ghDetectErr.Get() }).Style(
+					s.FontSize(12),
+					s.LineHeight(1.45),
+					s.TextColor(s.Palette.Danger),
+				)
+			})
 		})
 
 		// OAuth Device Flow + PAT grouped card.

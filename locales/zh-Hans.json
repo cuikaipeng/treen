@@ -373,5 +373,9 @@
   "updateAvailableVersion": "发现新版本 {version}",
   "lastCheckedAt": "上次检查：{when}",
   "neverChecked": "尚未检查过更新",
-  "updatesNote": "启动后每天自动在后台静默检查一次；正式签名构建支持直接下载安装并重启。"
+  "updatesNote": "启动后每天自动在后台静默检查一次；正式签名构建支持直接下载安装并重启。",
+  "checkingGH": "检测中…",
+  "ghNotFound": "未检测到 GitHub CLI（gh）。请先安装（例如 brew install gh）并运行 gh auth login。",
+  "ghNotLoggedIn": "已检测到 gh CLI，但尚未登录。请先在终端运行 gh auth login。",
+  "ghSignedInToast": "已通过 gh 登录 GitHub：@{login}"
 }

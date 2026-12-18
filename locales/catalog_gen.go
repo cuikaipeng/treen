@@ -4521,3 +4521,51 @@ func UpdatesNote() string {
 func (msgs Messages) UpdatesNote() string {
 	return Catalog.Format(msgs.locale, "updatesNote", nil)
 }
+
+// CheckingGH says "Checking…"
+// in the language the app shows.
+func CheckingGH() string {
+	return i18n.Say(func(l string) string { return In(l).CheckingGH() })
+}
+
+// CheckingGH says "Checking…"
+// in the language of msgs.
+func (msgs Messages) CheckingGH() string {
+	return Catalog.Format(msgs.locale, "checkingGH", nil)
+}
+
+// GhNotFound says "GitHub CLI (gh) was not found. Install it (e.g., brew install gh) and run gh auth login."
+// in the language the app shows.
+func GhNotFound() string {
+	return i18n.Say(func(l string) string { return In(l).GhNotFound() })
+}
+
+// GhNotFound says "GitHub CLI (gh) was not found. Install it (e.g., brew install gh) and run gh auth login."
+// in the language of msgs.
+func (msgs Messages) GhNotFound() string {
+	return Catalog.Format(msgs.locale, "ghNotFound", nil)
+}
+
+// GhNotLoggedIn says "GitHub CLI (gh) is installed, but not signed in. Run gh auth login in Terminal first."
+// in the language the app shows.
+func GhNotLoggedIn() string {
+	return i18n.Say(func(l string) string { return In(l).GhNotLoggedIn() })
+}
+
+// GhNotLoggedIn says "GitHub CLI (gh) is installed, but not signed in. Run gh auth login in Terminal first."
+// in the language of msgs.
+func (msgs Messages) GhNotLoggedIn() string {
+	return Catalog.Format(msgs.locale, "ghNotLoggedIn", nil)
+}
+
+// GhSignedInToast says "Signed in to GitHub as @{login}"
+// in the language the app shows.
+func GhSignedInToast(login string) string {
+	return i18n.Say(func(l string) string { return In(l).GhSignedInToast(login) })
+}
+
+// GhSignedInToast says "Signed in to GitHub as @{login}"
+// in the language of msgs.
+func (msgs Messages) GhSignedInToast(login string) string {
+	return Catalog.Format(msgs.locale, "ghSignedInToast", map[string]any{"login": login})
+}

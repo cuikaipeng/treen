@@ -21,6 +21,7 @@ func currentAppVersion() string {
 }
 
 func main() {
+	ensureDesktopPATH()
 	mygo.App.SetName("Treen")
 	mygo.Use(updater.Plugin)
 

@@ -3,6 +3,13 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.1
+
+- Fix `gh` CLI detection in packaged macOS/Linux/Windows GUI builds by enriching `PATH` at startup (including `/opt/homebrew/bin` and `/usr/local/bin`) and checking standard GitHub CLI install locations.
+- Show live checking state (`Checking…`) and clear inline error messages when clicking **Detect gh** in **Settings → GitHub** (distinguishing missing `gh`, unauthenticated `gh`, and API errors).
+- Automatically enrich desktop `PATH` for external CLI tools (`git-lfs`, `code`, `cursor`, `zed`) when launched from Finder, Dock, or Spotlight.
+- Add platform-explicit installer filenames (`macos`, `windows`, `linux`) and a direct Downloads table to release notes.
+
 ## 0.1.0
 
 - Initial release of Treen, built with pure-Go MyGo native GPU UI (no Electron, no WebView, no cgo).

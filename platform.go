@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,6 +24,95 @@ func primaryMod() ui.Modifiers {
 }
 
 func isMac() bool { return runtime.GOOS == "darwin" }
+
+// ensureDesktopPATH appends common package-manager and user bin directories to PATH
+// when Treen is launched as a GUI app (e.g., macOS Finder/Dock where PATH defaults to
+// /usr/bin:/bin:/usr/sbin:/sbin, omitting /opt/homebrew/bin where gh, git-lfs, etc. live).
+func ensureDesktopPATH() {
+	home, _ := os.UserHomeDir()
+	var extras []string
+	switch runtime.GOOS {
+	case "darwin":
+		extras = []string{
+			"/opt/homebrew/bin",
+			"/opt/homebrew/sbin",
+			"/usr/local/bin",
+			"/usr/local/sbin",
+			"/opt/local/bin",
+			"/nix/var/nix/profiles/default/bin",
+		}
+		if home != "" {
+			extras = append(extras,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, "go", "bin"),
+				filepath.Join(home, ".cargo", "bin"),
+				filepath.Join(home, ".nix-profile", "bin"),
+			)
+		}
+	case "linux":
+		extras = []string{
+			"/usr/local/bin",
+			"/snap/bin",
+			"/home/linuxbrew/.linuxbrew/bin",
+		}
+		if home != "" {
+			extras = append(extras,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, "go", "bin"),
+				filepath.Join(home, ".cargo", "bin"),
+			)
+		}
+	case "windows":
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			extras = append(extras,
+				filepath.Join(pf, "Git", "cmd"),
+				filepath.Join(pf, "GitHub CLI"),
+			)
+		}
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			extras = append(extras,
+				filepath.Join(local, "Programs", "GitHub CLI"),
+				filepath.Join(local, "Programs", "Microsoft VS Code", "bin"),
+			)
+		}
+	}
+
+	cur := os.Getenv("PATH")
+	parts := filepath.SplitList(cur)
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		key := filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		seen[key] = struct{}{}
+	}
+
+	changed := false
+	for _, dir := range extras {
+		if dir == "" {
+			continue
+		}
+		key := filepath.Clean(dir)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			parts = append(parts, dir)
+			seen[key] = struct{}{}
+			changed = true
+		}
+	}
+	if changed {
+		_ = os.Setenv("PATH", strings.Join(parts, string(os.PathListSeparator)))
+	}
+}
 
 func openInEditor(target, configured string) error {
 	configured = strings.TrimSpace(configured)

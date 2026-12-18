@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -509,4 +510,19 @@ func TestAllFourThemesLightAndDark(t *testing.T) {
 	}
 
 	checkSignalHygiene(t, tt)
+}
+
+func TestEnsureDesktopPATH(t *testing.T) {
+	if !isMac() {
+		return
+	}
+	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+	ensureDesktopPATH()
+	got := os.Getenv("PATH")
+	if _, err := os.Stat("/opt/homebrew/bin"); err == nil && !strings.Contains(got, "/opt/homebrew/bin") {
+		t.Fatalf("expected /opt/homebrew/bin in PATH, got %q", got)
+	}
+	if _, err := os.Stat("/usr/local/bin"); err == nil && !strings.Contains(got, "/usr/local/bin") {
+		t.Fatalf("expected /usr/local/bin in PATH, got %q", got)
+	}
 }

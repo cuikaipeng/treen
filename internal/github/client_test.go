@@ -3,8 +3,12 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -95,5 +99,32 @@ func TestDeviceFlowAndChecks(t *testing.T) {
 	checks, err := c.GetCommitChecks(ctx, "ada", "treen", "abc")
 	if err != nil || checks.Total != 3 || checks.Passed != 1 || checks.Failed != 1 || checks.Pending != 1 || checks.State != "failure" {
 		t.Fatalf("checks: %+v (%v)", checks, err)
+	}
+}
+
+func TestDetectGHTokenDetail(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script shim")
+	}
+	dir := t.TempDir()
+	ghBin := filepath.Join(dir, "gh")
+
+	// 1. Logged-in shim returns a token.
+	if err := os.WriteFile(ghBin, []byte("#!/bin/sh\necho gho_fake_test_token\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	tok, err := DetectGHTokenDetail(context.Background())
+	if err != nil || tok != "gho_fake_test_token" {
+		t.Fatalf("DetectGHTokenDetail(ok) = (%q, %v), want (gho_fake_test_token, nil)", tok, err)
+	}
+
+	// 2. Signed-out shim maps to ErrGHNotLoggedIn.
+	if err := os.WriteFile(ghBin, []byte("#!/bin/sh\necho 'no oauth token found for github.com' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = DetectGHTokenDetail(context.Background())
+	if !errors.Is(err, ErrGHNotLoggedIn) {
+		t.Fatalf("DetectGHTokenDetail(logged out) err = %v, want ErrGHNotLoggedIn", err)
 	}
 }

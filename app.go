@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -278,6 +279,8 @@ type app struct {
 	patDraft     *ui.Signal[string]
 	patBusy      *ui.Signal[bool]
 	patErr       *ui.Signal[string]
+	ghDetectBusy *ui.Signal[bool]
+	ghDetectErr  *ui.Signal[string]
 
 	// Phase 2 dialogs: Squash, Tags, Repository settings
 	squashOpen    *ui.Signal[bool]
@@ -513,6 +516,8 @@ func newApp(statePath string, testMode bool) *app {
 		patDraft:     ui.NewSignal(""),
 		patBusy:      ui.NewSignal(false),
 		patErr:       ui.NewSignal(""),
+		ghDetectBusy: ui.NewSignal(false),
+		ghDetectErr:  ui.NewSignal(""),
 
 		squashOpen:    ui.NewSignal(false),
 		squashSummary: ui.NewSignal(""),
@@ -2222,6 +2227,53 @@ func (a *app) initGitHubAuth() {
 	}()
 }
 
+func (a *app) detectGitHubCLI() {
+	if a.ghDetectBusy.Peek() {
+		return
+	}
+	a.useGHCLI.Set(true)
+	a.saveState()
+	if a.testMode {
+		return
+	}
+	a.ghDetectBusy.Set(true)
+	a.ghDetectErr.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		tok, err := github.DetectGHTokenDetail(ctx)
+		if err != nil {
+			a.post(func() {
+				a.ghDetectBusy.Set(false)
+				switch {
+				case errors.Is(err, github.ErrGHNotFound):
+					a.ghDetectErr.Set(locales.GhNotFound())
+				case errors.Is(err, github.ErrGHNotLoggedIn):
+					a.ghDetectErr.Set(locales.GhNotLoggedIn())
+				default:
+					a.ghDetectErr.Set(err.Error())
+				}
+			})
+			return
+		}
+		u, err := github.New(tok).CurrentUser(ctx)
+		if err != nil {
+			a.post(func() {
+				a.ghDetectBusy.Set(false)
+				a.ghDetectErr.Set(err.Error())
+			})
+			return
+		}
+		a.post(func() {
+			a.ghDetectBusy.Set(false)
+			a.ghDetectErr.Set("")
+			a.setGHToken(tok, github.AuthGHCLI, u)
+			a.ghRepos.Set(nil)
+			a.toast(locales.GhSignedInToast(u.Login))
+		})
+	}()
+}
+
 func (a *app) saveGitHubToken() {
 	tok := strings.TrimSpace(a.patDraft.Peek())
 	if tok == "" || a.patBusy.Peek() {
@@ -2246,6 +2298,7 @@ func (a *app) saveGitHubToken() {
 		a.post(func() {
 			a.patBusy.Set(false)
 			a.patDraft.Set("")
+			a.ghDetectErr.Set("")
 			a.setGHToken(tok, github.AuthToken, u)
 			a.ghRepos.Set(nil)
 			a.toast(locales.TokenSaved())
@@ -2259,6 +2312,7 @@ func (a *app) signOutGitHub() {
 	}
 	a.setGHToken("", github.AuthNone, nil)
 	a.ghRepos.Set(nil)
+	a.ghDetectErr.Set("")
 	a.useGHCLI.Set(false)
 	a.saveState()
 	a.toast(locales.SignedOut())

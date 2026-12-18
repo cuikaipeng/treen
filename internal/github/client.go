@@ -6,13 +6,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+)
+
+var (
+	// ErrGHNotFound reports that the GitHub CLI (gh) binary could not be located.
+	ErrGHNotFound = errors.New("gh CLI not found")
+	// ErrGHNotLoggedIn reports that gh is installed but has no active login session.
+	ErrGHNotLoggedIn = errors.New("gh CLI is not signed in")
 )
 
 const defaultBaseURL = "https://api.github.com"
@@ -119,17 +130,91 @@ func New(token string) *Client {
 	}
 }
 
-// DetectGHToken asks the local `gh` CLI for its active OAuth token, returning "" if unavailable.
-func DetectGHToken(ctx context.Context) string {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+func findGHBinary() (string, error) {
+	if p, err := exec.LookPath("gh"); err == nil {
+		return p, nil
+	}
+	home, _ := os.UserHomeDir()
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{
+			"/opt/homebrew/bin/gh",
+			"/usr/local/bin/gh",
+			"/opt/local/bin/gh",
+			"/nix/var/nix/profiles/default/bin/gh",
+		}
+		if home != "" {
+			candidates = append(candidates,
+				filepath.Join(home, ".local", "bin", "gh"),
+				filepath.Join(home, ".nix-profile", "bin", "gh"),
+			)
+		}
+	case "linux":
+		candidates = []string{
+			"/usr/local/bin/gh",
+			"/usr/bin/gh",
+			"/snap/bin/gh",
+			"/home/linuxbrew/.linuxbrew/bin/gh",
+		}
+		if home != "" {
+			candidates = append(candidates, filepath.Join(home, ".local", "bin", "gh"))
+		}
+	case "windows":
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			candidates = append(candidates, filepath.Join(pf, "GitHub CLI", "gh.exe"))
+		}
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			candidates = append(candidates, filepath.Join(local, "Programs", "GitHub CLI", "gh.exe"))
+		}
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, nil
+		}
+	}
+	return "", ErrGHNotFound
+}
+
+// DetectGHTokenDetail locates the local `gh` CLI (checking common Homebrew / OS install
+// locations when launched from a GUI app with minimal PATH) and reads its active token.
+func DetectGHTokenDetail(ctx context.Context) (string, error) {
+	bin, err := findGHBinary()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
+	cmd := exec.CommandContext(ctx, bin, "auth", "token")
 	hideWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		msg := strings.TrimSpace(stderr.String())
+		low := strings.ToLower(msg)
+		if strings.Contains(low, "no oauth token") ||
+			strings.Contains(low, "not logged") ||
+			strings.Contains(low, "gh auth login") ||
+			strings.Contains(low, "no accounts") {
+			return "", ErrGHNotLoggedIn
+		}
+		if msg != "" {
+			return "", fmt.Errorf("gh auth token: %s", msg)
+		}
+		return "", fmt.Errorf("gh auth token: %w", err)
 	}
-	return strings.TrimSpace(string(out))
+	tok := strings.TrimSpace(string(out))
+	if tok == "" {
+		return "", ErrGHNotLoggedIn
+	}
+	return tok, nil
+}
+
+// DetectGHToken asks the local `gh` CLI for its active OAuth token, returning "" if unavailable.
+func DetectGHToken(ctx context.Context) string {
+	tok, _ := DetectGHTokenDetail(ctx)
+	return tok
 }
 
 func (c *Client) base() string {
