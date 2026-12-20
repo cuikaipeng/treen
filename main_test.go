@@ -526,3 +526,132 @@ func TestEnsureDesktopPATH(t *testing.T) {
 		t.Fatalf("expected /usr/local/bin in PATH, got %q", got)
 	}
 }
+
+func TestWindowActivatedRefreshesInactiveRepoDirtyCount(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repoA := makeDemoRepo(t, "alpha")
+	repoB := makeDemoRepo(t, "beta")
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repoB); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.addRepoPath(repoA); err != nil {
+		t.Fatal(err)
+	}
+	// repoA is active; repoB is inactive in the sidebar.
+	itemB := a.findRepo(repoB)
+	if itemB == nil {
+		t.Fatal("expected repoB in sidebar")
+	}
+	if got := itemB.dirty.Peek(); got != 0 {
+		t.Fatalf("initial repoB dirty = %d, want 0", got)
+	}
+
+	// Simulate an external edit in inactive repoB while app was minimized, then restore/focus.
+	if err := os.WriteFile(filepath.Join(repoB, "new_file.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.onWindowActivated()
+	waitUntil(t, tt, func() bool { return itemB.dirty.Peek() == 1 }, "inactive repoB dirty count updated to 1")
+
+	// Wait for the background summary sweep to release its in-flight flag, then verify explicit refreshAll forces an immediate update.
+	waitUntil(t, tt, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return !a.summariesInFlight
+	}, "summary sweep finished")
+
+	if err := os.WriteFile(filepath.Join(repoB, "second_file.txt"), []byte("world\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshAll()
+	waitUntil(t, tt, func() bool { return itemB.dirty.Peek() == 2 }, "explicit refreshAll updated repoB dirty count to 2")
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestCommitPrefixSuggestions(t *testing.T) {
+	// 1. Verify matching rules.
+	if got := commitPrefixMatches(""); len(got) != 0 {
+		t.Fatalf("empty input matched %v", got)
+	}
+	if got := commitPrefixMatches("Fix"); len(got) != 0 {
+		t.Fatalf("capitalized input matched %v", got)
+	}
+	if got := commitPrefixMatches("fix: "); len(got) != 0 {
+		t.Fatalf("completed prefix matched %v", got)
+	}
+	if got := commitPrefixMatches("修复"); len(got) != 0 {
+		t.Fatalf("Chinese input matched %v", got)
+	}
+	if got := commitPrefixMatches("f"); len(got) != 2 || got[0].key != "fix" || got[1].key != "feat" {
+		t.Fatalf("matches for 'f' = %v, want [fix feat]", got)
+	}
+	if got := commitPrefixMatches("fi"); len(got) != 1 || got[0].key != "fix" {
+		t.Fatalf("matches for 'fi' = %v, want [fix]", got)
+	}
+
+	// 2. Verify interactive keyboard (Down + Tab + continued typing + Esc) and click completion.
+	mygo.App.SetLocale("en")
+	repo := makeDemoRepo(t, "conv")
+	_ = os.WriteFile(filepath.Join(repo, "app.go"), []byte("package main\n"), 0o644)
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 1 }, "file loaded")
+
+	if err := tt.Click("Summary (required)"); err != nil {
+		t.Fatalf("focus commit-summary: %v", err)
+	}
+	tt.Type("f")
+	tt.Advance(16 * time.Millisecond)
+
+	if len(a.activeCommitHints()) != 2 {
+		t.Fatalf("expected 2 hints for 'f', got %d", len(a.activeCommitHints()))
+	}
+	// Down moves to "feat", Tab accepts "feat: ", and continued typing appends after the space.
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyTab)
+	tt.Advance(16 * time.Millisecond)
+	if got := a.commitSummary.Peek(); got != "feat: " {
+		t.Fatalf("after Down+Tab, summary = %q, want %q", got, "feat: ")
+	}
+	if len(a.activeCommitHints()) != 0 {
+		t.Fatalf("expected hints hidden after completion, got %d", len(a.activeCommitHints()))
+	}
+	tt.Type("login")
+	tt.Advance(16 * time.Millisecond)
+	if got := a.commitSummary.Peek(); got != "feat: login" {
+		t.Fatalf("after continued typing, summary = %q, want %q", got, "feat: login")
+	}
+
+	// Esc dismisses hints for current prefix.
+	a.commitSummary.Set("c")
+	tt.Advance(16 * time.Millisecond)
+	if len(a.activeCommitHints()) != 2 {
+		t.Fatalf("expected 2 hints for 'c', got %d", len(a.activeCommitHints()))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(16 * time.Millisecond)
+	if len(a.activeCommitHints()) != 0 {
+		t.Fatalf("expected hints dismissed after Esc, got %d", len(a.activeCommitHints()))
+	}
+
+	// Mouse click accepts candidate and refocuses summary.
+	a.commitSummary.Set("f")
+	tt.Advance(16 * time.Millisecond)
+	if err := tt.Click("fix:"); err != nil {
+		t.Fatalf("click commit-hint:fix: %v", err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	if got := a.commitSummary.Peek(); got != "fix: " {
+		t.Fatalf("after click hint, summary = %q, want %q", got, "fix: ")
+	}
+
+	checkSignalHygiene(t, tt)
+}

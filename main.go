@@ -87,6 +87,8 @@ func main() {
 		a.win = win
 		a.mu.Unlock()
 		a.syncWindowMaterial()
+		win.OnFocus(a.onWindowActivated)
+		win.OnRestore(a.onWindowActivated)
 
 		for _, arg := range initialArgs {
 			if info, err := os.Stat(arg); err == nil && info.IsDir() {
@@ -131,9 +133,7 @@ func main() {
 				w.Show()
 			}
 		}
-		if a.activePath.Peek() != "" {
-			a.refreshStatus(false)
-		}
+		a.onWindowActivated()
 	})
 
 	if err := mygo.App.Run(); err != nil {

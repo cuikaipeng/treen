@@ -3,6 +3,12 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.2
+
+- Fix long filenames in the Changes and History/Stash file lists overflowing over status badges; keep filenames readable while collapsing directory paths first, cleanly truncate very long names with an ellipsis, and show the full path in a hover tooltip.
+- Automatically refresh sidebar dirty counts, branches, and ahead/behind badges for all inactive repositories when restoring from minimized, refocusing the window, or triggering Refresh (`⌘R` / `Ctrl+R`), with 1.5s throttling and bounded concurrency (zero background usage while minimized).
+- Add lightweight, non-intrusive Conventional Commit prefix suggestions (`fix:`, `feat:`, `chore:`, `refactor:`, `docs:`, `style:`, `test:`, `perf:`, `build:`, `ci:`, `revert:`) in the commit summary input with `Tab` / `↑` / `↓` / `Esc` and click completion.
+
 ## 0.1.1
 
 - Fix `gh` CLI detection in packaged macOS/Linux/Windows GUI builds by enriching `PATH` at startup (including `/opt/homebrew/bin` and `/usr/local/bin`) and checking standard GitHub CLI install locations.

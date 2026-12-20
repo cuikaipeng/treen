@@ -624,8 +624,7 @@ func (a *app) runCommand(id string) {
 	case id == "cmd:push":
 		a.push(a.status.Peek().Upstream == "")
 	case id == "cmd:refresh":
-		a.refreshStatus(true)
-		a.refreshHistory()
+		a.refreshAll()
 	case id == "cmd:changes":
 		a.activeTab.Set(tabChanges)
 	case id == "cmd:history":

@@ -377,5 +377,16 @@
   "checkingGH": "Checking…",
   "ghNotFound": "GitHub CLI (gh) was not found. Install it (e.g., brew install gh) and run gh auth login.",
   "ghNotLoggedIn": "GitHub CLI (gh) is installed, but not signed in. Run gh auth login in Terminal first.",
-  "ghSignedInToast": "Signed in to GitHub as @{login}"
+  "ghSignedInToast": "Signed in to GitHub as @{login}",
+  "commitTypeFix": "Fix a bug",
+  "commitTypeFeat": "New feature",
+  "commitTypeChore": "Maintenance & tooling",
+  "commitTypeRefactor": "Refactor code",
+  "commitTypeDocs": "Documentation",
+  "commitTypeStyle": "Code style & formatting",
+  "commitTypeTest": "Add or update tests",
+  "commitTypePerf": "Performance",
+  "commitTypeBuild": "Build & dependencies",
+  "commitTypeCI": "CI & workflows",
+  "commitTypeRevert": "Revert a commit"
 }

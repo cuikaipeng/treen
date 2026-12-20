@@ -1013,12 +1013,13 @@ func (a *app) compactFilesListView(filesSig *ui.Signal[[]git.ChangedFile], selSi
 			if dir == "." {
 				dir = ""
 			}
-			ui.Row().Style(
+			ui.Row().Tooltip(f.Path).Style(
 				s.Width(s.Fill),
 				s.Height(40),
 				s.Padding(0, 10, 0, 0),
 				s.Gap(6),
 				s.Align(s.Center),
+				s.Overflow(s.Clip),
 				s.Cursor(s.CursorPointer),
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(func() s.Color { return a.pal().hair2 }),
@@ -1042,7 +1043,7 @@ func (a *app) compactFilesListView(filesSig *ui.Signal[[]git.ChangedFile], selSi
 						return s.Transparent
 					}),
 				)
-				ui.Column().Style(stGrowRow, s.Gap(1)).Children(func() {
+				ui.Column().Style(stGrowRow, s.Gap(1), s.Overflow(s.Clip)).Children(func() {
 					ui.Text(base).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 					if dir != "" {
 						ui.Text(dir).Style(s.FontSize(10.5), s.TextColor(func() s.Color { return a.pal().faint }), s.SingleLine(true))

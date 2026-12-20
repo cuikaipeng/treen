@@ -80,8 +80,7 @@ func (a *app) installMenu() {
 					a.fetch(a.activePath.Peek())
 				}},
 				{Label: locales.Refresh(), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.refreshStatus(true)
-					a.refreshHistory()
+					a.refreshAll()
 				}},
 				mygo.Separator(),
 				{Label: locales.StashChanges(), Click: func(*mygo.MenuItem, *mygo.Window) {

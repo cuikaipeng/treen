@@ -377,5 +377,16 @@
   "checkingGH": "检测中…",
   "ghNotFound": "未检测到 GitHub CLI（gh）。请先安装（例如 brew install gh）并运行 gh auth login。",
   "ghNotLoggedIn": "已检测到 gh CLI，但尚未登录。请先在终端运行 gh auth login。",
-  "ghSignedInToast": "已通过 gh 登录 GitHub：@{login}"
+  "ghSignedInToast": "已通过 gh 登录 GitHub：@{login}",
+  "commitTypeFix": "修复问题",
+  "commitTypeFeat": "新增功能",
+  "commitTypeChore": "杂项与维护",
+  "commitTypeRefactor": "代码重构",
+  "commitTypeDocs": "文档变更",
+  "commitTypeStyle": "格式与样式",
+  "commitTypeTest": "测试相关",
+  "commitTypePerf": "性能优化",
+  "commitTypeBuild": "构建与依赖",
+  "commitTypeCI": "持续集成",
+  "commitTypeRevert": "回滚提交"
 }

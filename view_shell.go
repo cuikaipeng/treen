@@ -49,10 +49,7 @@ func (a *app) view() {
 	ui.Shortcut(mod, ui.Key1, func() { a.activeTab.Set(tabChanges) })
 	ui.Shortcut(mod, ui.Key2, func() { a.activeTab.Set(tabHistory) })
 	ui.Shortcut(mod, ui.KeyB, a.openBranchPopover)
-	ui.Shortcut(mod, ui.KeyR, func() {
-		a.refreshStatus(true)
-		a.refreshHistory()
-	})
+	ui.Shortcut(mod, ui.KeyR, a.refreshAll)
 	ui.Shortcut(mod, ui.KeyComma, func() { a.settingsOpen.Set(true) })
 	ui.Shortcut(mod, ui.KeyT, func() {
 		if a.pal().commandTitlebar {
@@ -1064,10 +1061,7 @@ func (a *app) morePopoverView(panel ui.Element) {
 		})
 	}
 
-	menuItem(icoRefresh, locales.Refresh, nil, func() {
-		a.refreshStatus(true)
-		a.refreshHistory()
-	})
+	menuItem(icoRefresh, locales.Refresh, nil, a.refreshAll)
 	menuItem(icoDownload, func() string {
 		r := a.status.Get().RemoteName
 		if r == "" {

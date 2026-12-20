@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -261,8 +262,10 @@ func (a *app) changedFileRow(f git.ChangedFile, r ui.ListRow) {
 		}),
 	).Children(func() {
 		row := ui.Row().
+			Tooltip(f.Path).
 			Style(
 				stFill,
+				s.Overflow(s.Clip),
 				s.Padding(func() s.Edges {
 					if a.pal().dotFileBadges {
 						return s.Edges{Left: 9, Right: 10}
@@ -340,8 +343,13 @@ func (a *app) changedFileRow(f git.ChangedFile, r ui.ListRow) {
 				return a.fileCheckState(f.Path)
 			}, func() string { return locales.StageFile() + " " + f.Path }, func() { a.toggleFileChecked(f.Path) })
 
-			ui.Row().Style(stGrowRow, s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(stGrowRow, s.Gap(4), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
+				baseLayout := s.Of(s.MinWidth(0), s.Shrink(1))
+				if dir == "" {
+					baseLayout = stGrowRow
+				}
 				ui.Text(base).Style(
+					baseLayout,
 					s.FontSize(12.5),
 					s.FontWeight(func() s.Weight {
 						if selected() {
@@ -350,11 +358,13 @@ func (a *app) changedFileRow(f git.ChangedFile, r ui.ListRow) {
 						return s.Medium
 					}),
 					s.TextColor(s.Palette.Text),
-					s.NoWrap(true),
+					s.SingleLine(true),
 				)
 				if dir != "" {
 					ui.Text(dir).Style(
-						stGrowRow,
+						s.Basis(0),
+						s.Grow(1),
+						s.MinWidth(0),
 						stMonoSmall,
 						s.FontSize(10.5),
 						s.TextColor(func() s.Color { return a.pal().faint }),
@@ -364,6 +374,178 @@ func (a *app) changedFileRow(f git.ChangedFile, r ui.ListRow) {
 			})
 
 			a.statusBadge(f.Status)
+		})
+	})
+}
+
+type commitPrefixSpec struct {
+	key  string
+	desc func() string
+}
+
+var conventionalCommitPrefixes = []commitPrefixSpec{
+	{key: "fix", desc: locales.CommitTypeFix},
+	{key: "feat", desc: locales.CommitTypeFeat},
+	{key: "chore", desc: locales.CommitTypeChore},
+	{key: "refactor", desc: locales.CommitTypeRefactor},
+	{key: "docs", desc: locales.CommitTypeDocs},
+	{key: "style", desc: locales.CommitTypeStyle},
+	{key: "test", desc: locales.CommitTypeTest},
+	{key: "perf", desc: locales.CommitTypePerf},
+	{key: "build", desc: locales.CommitTypeBuild},
+	{key: "ci", desc: locales.CommitTypeCI},
+	{key: "revert", desc: locales.CommitTypeRevert},
+}
+
+// commitPrefixMatches returns Conventional Commit type candidates when summary
+// is a pure lowercase ASCII prefix (e.g. "f" -> fix, feat; "ch" -> chore).
+// Empty input, spaces, colons, uppercase, or non-ASCII text produce no hints.
+func commitPrefixMatches(summary string) []commitPrefixSpec {
+	if summary == "" || len(summary) > 8 {
+		return nil
+	}
+	for i := 0; i < len(summary); i++ {
+		if summary[i] < 'a' || summary[i] > 'z' {
+			return nil
+		}
+	}
+	var out []commitPrefixSpec
+	for _, spec := range conventionalCommitPrefixes {
+		if strings.HasPrefix(spec.key, summary) {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+func (a *app) activeCommitHintsFor(summary string) []commitPrefixSpec {
+	if summary == "" || a.commitHintDismissed.Peek() == summary {
+		return nil
+	}
+	return commitPrefixMatches(summary)
+}
+
+func (a *app) activeCommitHints() []commitPrefixSpec {
+	summary := a.commitSummary.Get()
+	if summary == "" || a.commitHintDismissed.Get() == summary {
+		return nil
+	}
+	return commitPrefixMatches(summary)
+}
+
+func (a *app) applyCommitPrefix(prefix string) {
+	completed := prefix + ": "
+	a.commitHintDismissed.Set("")
+	a.commitHintIdx.Set(0)
+	if a.summaryInput != nil {
+		a.summaryInput.ReplaceText(0, math.MaxInt, completed)
+		a.summaryInput.Focus()
+		return
+	}
+	a.commitSummary.Set(completed)
+}
+
+func (a *app) commitPrefixHintsView() {
+	ui.Show(func() bool { return len(a.activeCommitHints()) > 0 }, func() {
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Padding(func() s.Edges {
+				if a.pal().commitCard {
+					return s.Edges{Top: 6, Right: 10, Bottom: 0, Left: 10}
+				}
+				return s.Edges{Top: 6, Right: 10, Bottom: 4, Left: 10}
+			}),
+		).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(3),
+				s.Gap(1),
+				s.Overflow(s.Clip),
+				s.Radius(func() float32 {
+					if a.pal().sharpStyle {
+						return 4
+					}
+					return 8
+				}),
+				s.BorderWidth(1),
+				s.BorderColor(func() s.Color { return a.pal().hair }),
+				s.Background(func() s.Color {
+					if a.pal().commitCard {
+						return a.pal().sheet
+					}
+					return a.pal().card
+				}),
+			).Children(func() {
+				ui.For(
+					a.activeCommitHints,
+					func(m commitPrefixSpec) string { return m.key },
+					func(m commitPrefixSpec) {
+						isActive := func() bool {
+							list := a.activeCommitHints()
+							if len(list) == 0 {
+								return false
+							}
+							idx := a.commitHintIdx.Get()
+							if idx < 0 || idx >= len(list) {
+								idx = 0
+							}
+							return list[idx].key == m.key
+						}
+						ui.ButtonBase().
+							Key("commit-hint:" + m.key).
+							Style(
+								s.Width(s.Fill),
+								s.Height(26),
+								s.Padding(0, 7),
+								s.Gap(8),
+								s.Align(s.Center),
+								s.Cursor(s.CursorPointer),
+								s.Radius(func() float32 {
+									if a.pal().sharpStyle {
+										return 3
+									}
+									return 5
+								}),
+								s.Background(func() s.Color {
+									if isActive() {
+										return a.pal().selRow
+									}
+									return s.Transparent
+								}),
+								s.Hover(s.Background(rowHoverColor)),
+							).
+							OnClick(func() { a.applyCommitPrefix(m.key) }).
+							Children(func() {
+								ui.Text(m.key + ":").Style(
+									stMonoSmall,
+									s.FontSize(11.5),
+									s.FontWeight(s.Semibold),
+									s.TextColor(func() s.Color { return a.pal().brand }),
+									s.Shrink(0),
+								)
+								ui.Text(m.desc).Style(
+									stGrowRow,
+									s.FontSize(11.5),
+									s.TextColor(s.Palette.TextMuted),
+									s.SingleLine(true),
+								)
+								ui.Show(isActive, func() {
+									ui.Text("Tab").Style(
+										stMonoSmall,
+										s.FontSize(9.5),
+										s.Padding(1, 5),
+										s.Radius(4),
+										s.BorderWidth(1),
+										s.BorderColor(func() s.Color { return a.pal().hair }),
+										s.Background(func() s.Color { return a.pal().pillBg }),
+										s.TextColor(func() s.Color { return a.pal().faint }),
+										s.Shrink(0),
+									)
+								})
+							})
+					},
+				)
+			})
 		})
 	})
 }
@@ -408,6 +590,8 @@ func (a *app) commitComposerView() {
 			return a.pal().hair
 		}),
 	).Children(func() {
+		a.commitPrefixHintsView()
+
 		// Unified outer spacing: Frost & Graphite float an elevated composer card; Ink & Grove stay flush/recessed.
 		ui.Box().Style(
 			s.Width(s.Fill),
@@ -512,9 +696,39 @@ func (a *app) commitComposerView() {
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(func() s.Color { return a.pal().hair2 }),
 				).Children(func() {
-					ui.TextInput(a.commitSummary).
+					summaryInput := ui.TextInput(a.commitSummary)
+					a.summaryInput = summaryInput
+					summaryInput.
 						Placeholder(locales.SummaryPlaceholder).
 						OnSubmit(a.commit).
+						OnChange(func() { a.commitHintIdx.Set(0) }).
+						OnTextKey(func(k ui.TextKey) bool {
+							cur := k.Text()
+							matches := a.activeCommitHintsFor(cur)
+							if len(matches) == 0 {
+								return false
+							}
+							idx := a.commitHintIdx.Peek()
+							if idx < 0 || idx >= len(matches) {
+								idx = 0
+							}
+							switch {
+							case k.Key == ui.KeyTab && k.Mods == 0:
+								a.applyCommitPrefix(matches[idx].key)
+								return true
+							case k.Key == ui.KeyDown && k.Mods == 0:
+								a.commitHintIdx.Set((idx + 1) % len(matches))
+								return true
+							case k.Key == ui.KeyUp && k.Mods == 0:
+								a.commitHintIdx.Set((idx - 1 + len(matches)) % len(matches))
+								return true
+							case k.Key == ui.KeyEscape && k.Mods == 0:
+								a.commitHintDismissed.Set(cur)
+								return true
+							default:
+								return false
+							}
+						}).
 						Label(locales.SummaryPlaceholder).
 						Key("commit-summary").
 						Ref(&a.summaryEl).

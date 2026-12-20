@@ -4569,3 +4569,135 @@ func GhSignedInToast(login string) string {
 func (msgs Messages) GhSignedInToast(login string) string {
 	return Catalog.Format(msgs.locale, "ghSignedInToast", map[string]any{"login": login})
 }
+
+// CommitTypeFix says "Fix a bug"
+// in the language the app shows.
+func CommitTypeFix() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeFix() })
+}
+
+// CommitTypeFix says "Fix a bug"
+// in the language of msgs.
+func (msgs Messages) CommitTypeFix() string {
+	return Catalog.Format(msgs.locale, "commitTypeFix", nil)
+}
+
+// CommitTypeFeat says "New feature"
+// in the language the app shows.
+func CommitTypeFeat() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeFeat() })
+}
+
+// CommitTypeFeat says "New feature"
+// in the language of msgs.
+func (msgs Messages) CommitTypeFeat() string {
+	return Catalog.Format(msgs.locale, "commitTypeFeat", nil)
+}
+
+// CommitTypeChore says "Maintenance & tooling"
+// in the language the app shows.
+func CommitTypeChore() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeChore() })
+}
+
+// CommitTypeChore says "Maintenance & tooling"
+// in the language of msgs.
+func (msgs Messages) CommitTypeChore() string {
+	return Catalog.Format(msgs.locale, "commitTypeChore", nil)
+}
+
+// CommitTypeRefactor says "Refactor code"
+// in the language the app shows.
+func CommitTypeRefactor() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeRefactor() })
+}
+
+// CommitTypeRefactor says "Refactor code"
+// in the language of msgs.
+func (msgs Messages) CommitTypeRefactor() string {
+	return Catalog.Format(msgs.locale, "commitTypeRefactor", nil)
+}
+
+// CommitTypeDocs says "Documentation"
+// in the language the app shows.
+func CommitTypeDocs() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeDocs() })
+}
+
+// CommitTypeDocs says "Documentation"
+// in the language of msgs.
+func (msgs Messages) CommitTypeDocs() string {
+	return Catalog.Format(msgs.locale, "commitTypeDocs", nil)
+}
+
+// CommitTypeStyle says "Code style & formatting"
+// in the language the app shows.
+func CommitTypeStyle() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeStyle() })
+}
+
+// CommitTypeStyle says "Code style & formatting"
+// in the language of msgs.
+func (msgs Messages) CommitTypeStyle() string {
+	return Catalog.Format(msgs.locale, "commitTypeStyle", nil)
+}
+
+// CommitTypeTest says "Add or update tests"
+// in the language the app shows.
+func CommitTypeTest() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeTest() })
+}
+
+// CommitTypeTest says "Add or update tests"
+// in the language of msgs.
+func (msgs Messages) CommitTypeTest() string {
+	return Catalog.Format(msgs.locale, "commitTypeTest", nil)
+}
+
+// CommitTypePerf says "Performance"
+// in the language the app shows.
+func CommitTypePerf() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypePerf() })
+}
+
+// CommitTypePerf says "Performance"
+// in the language of msgs.
+func (msgs Messages) CommitTypePerf() string {
+	return Catalog.Format(msgs.locale, "commitTypePerf", nil)
+}
+
+// CommitTypeBuild says "Build & dependencies"
+// in the language the app shows.
+func CommitTypeBuild() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeBuild() })
+}
+
+// CommitTypeBuild says "Build & dependencies"
+// in the language of msgs.
+func (msgs Messages) CommitTypeBuild() string {
+	return Catalog.Format(msgs.locale, "commitTypeBuild", nil)
+}
+
+// CommitTypeCI says "CI & workflows"
+// in the language the app shows.
+func CommitTypeCI() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeCI() })
+}
+
+// CommitTypeCI says "CI & workflows"
+// in the language of msgs.
+func (msgs Messages) CommitTypeCI() string {
+	return Catalog.Format(msgs.locale, "commitTypeCI", nil)
+}
+
+// CommitTypeRevert says "Revert a commit"
+// in the language the app shows.
+func CommitTypeRevert() string {
+	return i18n.Say(func(l string) string { return In(l).CommitTypeRevert() })
+}
+
+// CommitTypeRevert says "Revert a commit"
+// in the language of msgs.
+func (msgs Messages) CommitTypeRevert() string {
+	return Catalog.Format(msgs.locale, "commitTypeRevert", nil)
+}

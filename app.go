@@ -99,6 +99,9 @@ type app struct {
 	autoFetchCancel context.CancelFunc
 	deviceCancel    context.CancelFunc
 
+	summariesInFlight bool
+	lastSummariesAt   time.Time
+
 	statusGen atomic.Uint64
 	diffGen   atomic.Uint64
 	commitGen atomic.Uint64
@@ -174,9 +177,11 @@ type app struct {
 	dropStashTarget *ui.Signal[string]
 
 	// Commit composer
-	commitSummary *ui.Signal[string]
-	commitDesc    *ui.Signal[string]
-	commitAmend   *ui.Signal[bool]
+	commitSummary       *ui.Signal[string]
+	commitDesc          *ui.Signal[string]
+	commitAmend         *ui.Signal[bool]
+	commitHintIdx       *ui.Signal[int]
+	commitHintDismissed *ui.Signal[string]
 	undoInfo      *ui.Signal[*undoCommitInfo]
 
 	// History
@@ -316,6 +321,7 @@ type app struct {
 	// Focus helpers
 	filterRepoEl ui.Element
 	summaryEl    ui.Element
+	summaryInput *ui.TextInputElement
 }
 
 func newApp(statePath string, testMode bool) *app {
@@ -421,9 +427,11 @@ func newApp(statePath string, testMode bool) *app {
 		stashFilesWidth: ui.NewSignal[float32](220),
 		dropStashTarget: ui.NewSignal(""),
 
-		commitSummary: ui.NewSignal(""),
-		commitDesc:    ui.NewSignal(""),
-		commitAmend:   ui.NewSignal(false),
+		commitSummary:       ui.NewSignal(""),
+		commitDesc:          ui.NewSignal(""),
+		commitAmend:         ui.NewSignal(false),
+		commitHintIdx:       ui.NewSignal(0),
+		commitHintDismissed: ui.NewSignal(""),
 		undoInfo:      ui.NewSignal[*undoCommitInfo](nil),
 
 		commits:        ui.NewSignalFunc([]git.Commit{}, nil),
@@ -1116,33 +1124,86 @@ func (a *app) togglePinRepo(path string) {
 }
 
 func (a *app) refreshAllSummaries() {
-	if a.testMode {
-		return
-	}
+	a.refreshAllSummariesForce(true)
+}
+
+func (a *app) refreshAllSummariesForce(force bool) {
 	items := slices.Clone(a.repos.Peek())
 	active := a.activePath.Peek()
+
+	var targets []*repoItem
 	for _, it := range items {
 		if it.path == active {
 			continue
 		}
-		item := it
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			sum, err := a.git.Summary(ctx, item.path)
-			if err != nil {
-				return
-			}
-			a.post(func() {
-				item.branch.Set(sum.Branch)
-				item.detached.Set(sum.Detached)
-				item.dirty.Set(sum.Dirty)
-				item.ahead.Set(sum.Ahead)
-				item.behind.Set(sum.Behind)
-				item.missing.Set(sum.Missing)
-			})
-		}()
+		targets = append(targets, it)
 	}
+	if len(targets) == 0 {
+		return
+	}
+
+	now := time.Now()
+	a.mu.Lock()
+	if a.summariesInFlight || (!force && now.Sub(a.lastSummariesAt) < 1500*time.Millisecond) {
+		a.mu.Unlock()
+		return
+	}
+	a.summariesInFlight = true
+	a.lastSummariesAt = now
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.summariesInFlight = false
+			a.mu.Unlock()
+		}()
+		const maxWorkers = 4
+		sem := make(chan struct{}, maxWorkers)
+		var wg sync.WaitGroup
+		for _, it := range targets {
+			item := it
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				sum, err := a.git.Summary(ctx, item.path)
+				if err != nil {
+					return
+				}
+				a.post(func() {
+					item.branch.Set(sum.Branch)
+					item.detached.Set(sum.Detached)
+					item.dirty.Set(sum.Dirty)
+					item.ahead.Set(sum.Ahead)
+					item.behind.Set(sum.Behind)
+					item.missing.Set(sum.Missing)
+				})
+			}()
+		}
+		wg.Wait()
+	}()
+}
+
+// onWindowActivated refreshes the active repository and (throttled) updates
+// sidebar dirty/ahead/behind badges for all inactive repositories when the
+// user restores or focuses the window.
+func (a *app) onWindowActivated() {
+	if a.activePath.Peek() != "" {
+		a.refreshStatus(false)
+	}
+	a.refreshAllSummariesForce(false)
+}
+
+// refreshAll performs an explicit user-triggered refresh of the active
+// repository, its history, and every inactive repository's sidebar badge.
+func (a *app) refreshAll() {
+	a.refreshStatus(true)
+	a.refreshHistory()
+	a.refreshAllSummaries()
 }
 
 func (a *app) loadActiveRepo(includeHistory bool) {
