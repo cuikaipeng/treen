@@ -740,3 +740,66 @@ func TestEmptyRemoteClonePublishAndPushUI(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestSidebarToggleAnimation(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repo := makeDemoRepo(t, "anim-repo")
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return a.status.Peek().Branch != "" }, "repo loaded")
+
+	if a.sidebarOpen == nil {
+		t.Fatalf("expected sidebarOpen animated value initialized")
+	}
+	if p := a.sidebarOpen.Peek(); p != 1 {
+		t.Fatalf("initial sidebarOpen = %v, want 1", p)
+	}
+	openFilterBounds := a.filterRepoEl.Bounds()
+	if openFilterBounds.W < 150 {
+		t.Fatalf("expected open sidebar filter width >= 150, got %+v", openFilterBounds)
+	}
+
+	// Collapse sidebar and verify smooth intermediate progress before settling at 0,
+	// without squishing inner sidebar content width.
+	a.toggleSidebar()
+	tt.Advance(80 * time.Millisecond)
+	mid := a.sidebarOpen.Peek()
+	if mid <= 0.05 || mid >= 0.95 {
+		t.Fatalf("expected intermediate collapse progress at 80ms, got %v", mid)
+	}
+	midFilterBounds := a.filterRepoEl.Bounds()
+	if midFilterBounds.W != openFilterBounds.W {
+		t.Fatalf("sidebar inner content squished during animation: open=%+v mid=%+v", openFilterBounds, midFilterBounds)
+	}
+	if midFilterBounds.X >= openFilterBounds.X {
+		t.Fatalf("expected sidebar inner content to slide left during collapse: open=%+v mid=%+v", openFilterBounds, midFilterBounds)
+	}
+	for i := 0; i < 40 && !a.sidebarOpen.Settled(); i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if !a.sidebarOpen.Settled() || a.sidebarOpen.Peek() != 0 {
+		t.Fatalf("expected sidebar settled closed, settled=%v val=%v", a.sidebarOpen.Settled(), a.sidebarOpen.Peek())
+	}
+
+	// Re-open, interrupt mid-flight back to closed, then open fully.
+	a.toggleSidebar()
+	tt.Advance(80 * time.Millisecond)
+	reopenMid := a.sidebarOpen.Peek()
+	if reopenMid <= 0.05 || reopenMid >= 0.95 {
+		t.Fatalf("expected intermediate reopen progress at 80ms, got %v", reopenMid)
+	}
+	a.toggleSidebar() // reverse mid-flight
+	tt.Advance(40 * time.Millisecond)
+	a.toggleSidebar() // open again
+	for i := 0; i < 50 && !a.sidebarOpen.Settled(); i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if !a.sidebarOpen.Settled() || a.sidebarOpen.Peek() != 1 {
+		t.Fatalf("expected sidebar settled open, settled=%v val=%v", a.sidebarOpen.Settled(), a.sidebarOpen.Peek())
+	}
+
+	checkSignalHygiene(t, tt)
+}

@@ -16,16 +16,28 @@ func (a *app) welcomeView() {
 			s.Width(s.Fill),
 			s.Height(48),
 			s.Padding(func() s.Edges {
-				left := float32(14)
-				if a.sidebarCollapsed.Get() && bar.Get().Left > 0 {
-					left = bar.Get().Left + 6
+				clearance := float32(6)
+				if a.pal().floatingIsland || a.pal().twinCards {
+					clearance = 14
 				}
+				left := a.trafficLightToolbarLeft(bar.Get().Left, 14, clearance)
 				return s.Edges{Left: left, Right: 14}
 			}),
 			s.Align(s.Center),
 		).Children(func() {
-			ui.Show(a.sidebarCollapsed, func() {
+			ui.Box().
+				Hidden(func() bool { return !a.sidebarCollapsed.Get() && a.sidebarProgress() >= 0.995 }).
+				Style(
+					s.Shrink(0),
+					s.Overflow(s.Clip),
+					ui.LiveOpacity(func() float32 { return 1 - a.sidebarProgress() }),
+					ui.LivePose(func() s.Transform {
+						sc := 0.84 + 0.16*(1-a.sidebarProgress())
+						return s.Transform{Scale: sc}
+					}),
+				).Children(func() {
 				ui.Button("").
+					Key("welcome-expand-sidebar").
 					Label(locales.ToggleSidebar).
 					Style(stIconBtn).
 					OnClick(a.toggleSidebar).

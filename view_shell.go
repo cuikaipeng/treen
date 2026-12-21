@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,15 +16,84 @@ import (
 	"github.com/cuikaipeng/treen/locales"
 )
 
+const (
+	sidebarDefaultWidth float32 = 228
+	sidebarMinWidth     float32 = 192
+	sidebarMaxWidth     float32 = 360
+)
+
+func (a *app) sidebarProgress() float32 {
+	if a.sidebarOpen != nil {
+		p := a.sidebarOpen.Get()
+		if p < 0 {
+			return 0
+		}
+		if p > 1 {
+			return 1
+		}
+		return p
+	}
+	if a.sidebarCollapsed.Get() {
+		return 0
+	}
+	return 1
+}
+
+func (a *app) clampedSidebarWidth() float32 {
+	w := a.sidebarWidth.Get()
+	if w < sidebarMinWidth {
+		return sidebarMinWidth
+	}
+	if w > sidebarMaxWidth {
+		return sidebarMaxWidth
+	}
+	return w
+}
+
+func (a *app) currentSidebarWidth() float32 {
+	return a.clampedSidebarWidth() * a.sidebarProgress()
+}
+
+func (a *app) mainAreaLeftPad() float32 {
+	p := a.pal()
+	closed := 1 - a.sidebarProgress()
+	switch {
+	case p.floatingIsland:
+		return 8 * closed
+	case p.twinCards:
+		return 4 + 6*closed
+	default:
+		return 0
+	}
+}
+
+func (a *app) trafficLightToolbarLeft(bLeft, baseLeft, collapsedClearance float32) float32 {
+	if bLeft <= 0 {
+		return baseLeft
+	}
+	cardX := a.currentSidebarWidth() + a.mainAreaLeftPad()
+	return max(baseLeft, bLeft+collapsedClearance-cardX)
+}
+
 func (a *app) view() {
 	c := ui.Current()
+	sidebarOpen := ui.Spring(func() float32 {
+		if a.sidebarCollapsed.Get() {
+			return 0
+		}
+		return 1
+	}, ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0})
 	a.mu.Lock()
 	a.uiCtx = c
+	a.sidebarOpen = sidebarOpen
 	a.mu.Unlock()
 	ui.OnCleanup(func() {
 		a.mu.Lock()
 		if a.uiCtx == c {
 			a.uiCtx = nil
+		}
+		if a.sidebarOpen == sidebarOpen {
+			a.sidebarOpen = nil
 		}
 		a.mu.Unlock()
 	})
@@ -91,12 +161,7 @@ func (a *app) view() {
 			// Graphite: full-width 42px command titlebar with centered ⌘K pill.
 			ui.Show(func() bool { return a.pal().commandTitlebar }, a.commandTitlebarView)
 
-			ui.Split(a.sidebarWidth, a.sidebarView, a.mainAreaView).
-				Gap(0).
-				Reset(228).
-				Limits(ui.SplitLimits{FirstMin: 192, FirstMax: 360}).
-				Collapsed(a.sidebarCollapsed).
-				Style(stGrow, s.Width(s.Fill))
+			a.sidebarSplitView()
 
 			// Graphite: 26px developer telemetry status footer bar.
 			ui.Show(func() bool { return a.pal().showStatusBar }, a.telemetryStatusBarView)
@@ -319,22 +384,159 @@ func (a *app) telemetryStatusBarView() {
 	})
 }
 
+func (a *app) sidebarSplitView() {
+	var splitRow ui.Element
+	var gripEl ui.Element
+	dividerHovered := ui.NewSignal(false)
+	dividerDragging := ui.NewSignal(false)
+	var dragStartW, dragStartX float32
+
+	clampWidth := func(w float32) float32 {
+		hi := sidebarMaxWidth
+		if splitRow.Valid() {
+			if room := splitRow.Bounds().W - 320; room > sidebarMinWidth && room < hi {
+				hi = room
+			}
+		}
+		if w < sidebarMinWidth {
+			return sidebarMinWidth
+		}
+		if w > hi {
+			return hi
+		}
+		return w
+	}
+
+	sidebarHidden := func() bool {
+		return a.sidebarCollapsed.Get() && a.sidebarProgress() <= 0.002
+	}
+	dividerHidden := func() bool {
+		return a.sidebarCollapsed.Get() || a.sidebarProgress() < 0.99
+	}
+
+	ui.Row().
+		Ref(&splitRow).
+		Style(stGrow, s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch)).
+		Children(func() {
+			// Animated sidebar container: outer box smoothly clips width while inner box
+			// keeps true sidebar width and glides/fades at paint time (no text reflow jitter).
+			ui.Box().
+				Key("sidebar-shell").
+				Hidden(sidebarHidden).
+				Style(
+					s.Height(s.Fill),
+					s.Shrink(0),
+					s.Overflow(s.Clip),
+					s.Width(func() s.Length { return s.Px(a.currentSidebarWidth()) }),
+				).Children(func() {
+				ui.Box().Style(
+					s.Height(s.Fill),
+					s.Shrink(0),
+					s.Width(func() s.Length { return s.Px(a.clampedSidebarWidth()) }),
+					ui.LivePose(func() s.Transform {
+						p := a.sidebarProgress()
+						if p >= 0.999 {
+							return s.Transform{}
+						}
+						return s.Transform{X: (p - 1) * a.clampedSidebarWidth()}
+					}),
+					ui.LiveOpacity(func() float32 {
+						p := a.sidebarProgress()
+						if p >= 0.999 {
+							return 1
+						}
+						return min(float32(1), 0.15+0.85*p)
+					}),
+				).Children(a.sidebarView)
+			})
+
+			a.mainAreaView()
+
+			// Overlaid 6px drag handle along the sidebar boundary (0px layout gap, double-click resets).
+			grip := ui.Box().
+				Ref(&gripEl).
+				Key("sidebar-divider").
+				Hidden(dividerHidden).
+				Focusable().
+				Role(ui.RoleSplitter).
+				Label(locales.ToggleSidebar).
+				Style(
+					s.Position(s.Absolute),
+					s.Top(0),
+					s.Bottom(0),
+					s.Width(6),
+					s.Left(func() s.Length { return s.Px(a.currentSidebarWidth() - 3) }),
+					s.Cursor(s.CursorResizeEW),
+				).
+				OnHover(func(in bool) { dividerHovered.Set(in) }).
+				OnPointer(func(ev ui.PointerEvent) {
+					if ev.Button != 0 && (ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove) {
+						return
+					}
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Clicks == 2 {
+							a.sidebarWidth.Set(sidebarDefaultWidth)
+							a.saveState()
+							return
+						}
+						dragStartW = a.clampedSidebarWidth()
+						dragStartX = ev.Window.X
+						dividerDragging.Set(true)
+					case ui.PointerMove:
+						if dividerDragging.Peek() {
+							a.sidebarWidth.Set(clampWidth(dragStartW + (ev.Window.X - dragStartX)))
+						}
+					case ui.PointerRelease, ui.PointerCancel:
+						if dividerDragging.Peek() {
+							dividerDragging.Set(false)
+							a.saveState()
+						}
+					}
+				}).
+				OnKey(func(k ui.KeyEvent) bool {
+					if k.Mods != 0 {
+						return false
+					}
+					switch k.Key {
+					case ui.KeyLeft:
+						a.sidebarWidth.Set(clampWidth(a.clampedSidebarWidth() - 10))
+						a.saveState()
+						return true
+					case ui.KeyRight:
+						a.sidebarWidth.Set(clampWidth(a.clampedSidebarWidth() + 10))
+						a.saveState()
+						return true
+					}
+					return false
+				}).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					if dividerHovered.Peek() || dividerDragging.Peek() {
+						p.Fill(ui.Rect{X: r.X + (r.W-1)/2, Y: r.Y, W: 1, H: r.H}, s.Palette.Accent, 0)
+					}
+				})
+			_ = grip
+			ui.Effect(func() {
+				dividerHovered.Get()
+				dividerDragging.Get()
+				if gripEl.Valid() {
+					gripEl.Repaint()
+				}
+			})
+		})
+}
+
 func (a *app) mainAreaView() {
 	ui.Box().Style(
 		stGrow,
 		s.Padding(func() s.Edges {
 			p := a.pal()
+			left := a.mainAreaLeftPad()
 			switch {
 			case p.floatingIsland:
-				if a.sidebarCollapsed.Get() {
-					return s.Edges{Top: 8, Right: 8, Bottom: 8, Left: 8}
-				}
-				return s.Edges{Top: 8, Right: 8, Bottom: 8, Left: 0}
+				return s.Edges{Top: 8, Right: 8, Bottom: 8, Left: left}
 			case p.twinCards:
-				if a.sidebarCollapsed.Get() {
-					return s.Edges{Top: 8, Right: 10, Bottom: 10, Left: 10}
-				}
-				return s.Edges{Top: 8, Right: 10, Bottom: 10, Left: 4}
+				return s.Edges{Top: 8, Right: 10, Bottom: 10, Left: left}
 			default:
 				return s.Edges{}
 			}
@@ -474,23 +676,20 @@ func (a *app) toolbarView() {
 			b := bar.Get()
 			p := a.pal()
 			if p.twinCards {
-				left := float32(2)
-				if a.sidebarCollapsed.Get() && b.Left > 0 {
-					left = max(b.Left+4, 6)
-				}
+				left := a.trafficLightToolbarLeft(b.Left, 2, 14)
 				return s.Edges{Top: 0, Left: left, Right: max(b.Right+4, 2), Bottom: 8}
 			}
-			left := float32(14)
-			if a.sidebarCollapsed.Get() && b.Left > 0 {
-				left = max(b.Left+6, 14)
+			clearance := float32(6)
+			if p.floatingIsland {
+				clearance = 14
 			}
+			left := a.trafficLightToolbarLeft(b.Left, 14, clearance)
 			right := max(b.Right+10, 12)
 			return s.Edges{Left: left, Right: right}
 		}),
 	).Children(func() {
 		// Left cluster: expand sidebar + repo / branch breadcrumb.
 		ui.Row().Style(
-			s.Gap(6),
 			s.Align(s.Center),
 			s.MinWidth(0),
 			s.Grow(func() float32 {
@@ -500,64 +699,86 @@ func (a *app) toolbarView() {
 				return 0
 			}),
 		).Children(func() {
-			ui.Show(a.sidebarCollapsed, func() {
+			// Smoothly expand/collapse the reopen-sidebar button in lockstep with the sidebar
+			// spring so the repo breadcrumb never snaps or overlaps during toggle.
+			ui.Box().
+				Hidden(func() bool { return !a.sidebarCollapsed.Get() && a.sidebarProgress() >= 0.995 }).
+				Style(
+					s.Height(26),
+					s.Shrink(0),
+					s.Overflow(s.Clip),
+					s.Width(func() s.Length { return s.Px(26 * (1 - a.sidebarProgress())) }),
+					s.Margin(func() s.Edges { return s.Edges{Right: 6 * (1 - a.sidebarProgress())} }),
+				).Children(func() {
 				ui.Button("").
+					Key("toolbar-expand-sidebar").
 					Label(locales.ToggleSidebar).
 					Tooltip(locales.ToggleSidebar).
-					Style(stIconBtn, s.Width(26), s.Height(26)).
+					Style(
+						stIconBtn,
+						s.Width(26),
+						s.Height(26),
+						ui.LiveOpacity(func() float32 { return 1 - a.sidebarProgress() }),
+						ui.LivePose(func() s.Transform {
+							sc := 0.84 + 0.16*(1-a.sidebarProgress())
+							return s.Transform{Scale: sc}
+						}),
+					).
 					OnClick(a.toggleSidebar).
 					Children(func() { ui.Icon(icoSidebar).Style(stIcon14) })
 			})
 
-			ui.Show(
-				func() bool { return a.pal().twinCards },
-				func() {
-					// Grove: unified floating white/velvet Repo · Branch capsule.
-					ui.Row().Style(
-						s.Height(30),
-						s.Padding(0, 4, 0, 11),
-						s.Gap(3),
-						s.Radius(999),
-						s.Align(s.Center),
-						s.Background(func() s.Color { return a.pal().card }),
-						s.BorderWidth(1),
-						s.BorderColor(func() s.Color { return a.pal().hair }),
-						s.Shadow(func() []s.BoxShadow { return a.pal().pillShadow() }),
-					).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+				ui.Show(
+					func() bool { return a.pal().twinCards },
+					func() {
+						// Grove: unified floating white/velvet Repo · Branch capsule.
+						ui.Row().Style(
+							s.Height(30),
+							s.Padding(0, 4, 0, 11),
+							s.Gap(3),
+							s.Radius(999),
+							s.Align(s.Center),
+							s.Background(func() s.Color { return a.pal().card }),
+							s.BorderWidth(1),
+							s.BorderColor(func() s.Color { return a.pal().hair }),
+							s.Shadow(func() []s.BoxShadow { return a.pal().pillShadow() }),
+						).Children(func() {
+							ui.Text(a.activeRepoDisplayName).Style(
+								s.FontSize(12.5),
+								s.FontWeight(s.Semibold),
+								s.TextColor(s.Palette.Text),
+								s.SingleLine(true),
+								s.MaxWidth(170),
+							)
+							ui.Text("·").Style(s.FontSize(12), s.TextColor(func() s.Color { return a.pal().faint }))
+							a.branchSwitcherTrigger()
+						})
+					},
+					func() {
+						// Frost & Ink: clean breadcrumb repo / branch.
 						ui.Text(a.activeRepoDisplayName).Style(
-							s.FontSize(12.5),
-							s.FontWeight(s.Semibold),
-							s.TextColor(s.Palette.Text),
+							s.FontSize(13),
+							s.FontWeight(func() s.Weight {
+								if a.pal().sharpStyle {
+									return s.Semibold
+								}
+								return s.Medium
+							}),
+							s.TextColor(func() s.Color {
+								if a.pal().sharpStyle {
+									return s.Palette.Text
+								}
+								return s.Palette.TextMuted
+							}),
 							s.SingleLine(true),
 							s.MaxWidth(170),
 						)
-						ui.Text("·").Style(s.FontSize(12), s.TextColor(func() s.Color { return a.pal().faint }))
+						ui.Text("/").Style(s.FontSize(13), s.TextColor(func() s.Color { return a.pal().faint }))
 						a.branchSwitcherTrigger()
-					})
-				},
-				func() {
-					// Frost & Ink: clean breadcrumb repo / branch.
-					ui.Text(a.activeRepoDisplayName).Style(
-						s.FontSize(13),
-						s.FontWeight(func() s.Weight {
-							if a.pal().sharpStyle {
-								return s.Semibold
-							}
-							return s.Medium
-						}),
-						s.TextColor(func() s.Color {
-							if a.pal().sharpStyle {
-								return s.Palette.Text
-							}
-							return s.Palette.TextMuted
-						}),
-						s.SingleLine(true),
-						s.MaxWidth(170),
-					)
-					ui.Text("/").Style(s.FontSize(13), s.TextColor(func() s.Color { return a.pal().faint }))
-					a.branchSwitcherTrigger()
-				},
-			)
+					},
+				)
+			})
 		})
 
 		// Center cluster (Frost glassy pill tabs OR Ink Swiss underline tabs).

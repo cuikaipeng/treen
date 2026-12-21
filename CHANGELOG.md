@@ -3,6 +3,12 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.4
+
+- Add a smooth, critically damped spring animation when expanding and collapsing the left repository sidebar, with paint-time sliding and subtle fade so sidebar rows never reflow or jitter mid-transition, full support for mid-flight reversal and system Reduce Motion, and synchronized macOS traffic-light clearance across all four themes.
+- Preserve drag-to-resize, hover highlight, keyboard resizing, and double-click width reset on the animated sidebar divider.
+- Refine Simplified Chinese sync wording from "发布分支" to "推送分支" for clearer Git push terminology.
+
 ## 0.1.3
 
 - Fix missing Publish/Push button when cloning an empty remote repository (or when a branch's tracked remote ref is gone): detect missing upstream refs from `git status --porcelain=v2` and surface **Publish branch** (`git push -u`) instead of falling back to **Fetch**.

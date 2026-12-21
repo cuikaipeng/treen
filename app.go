@@ -122,6 +122,7 @@ type app struct {
 	listWidth         *ui.Signal[float32]
 	historyFilesWidth *ui.Signal[float32]
 	sidebarCollapsed  *ui.Signal[bool]
+	sidebarOpen       *ui.Animated
 	editorCmd         *ui.Signal[string]
 	terminalCmd       *ui.Signal[string]
 	cloneDir          *ui.Signal[string]
