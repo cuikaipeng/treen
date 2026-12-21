@@ -57,23 +57,32 @@ func (f ChangedFile) Key() string { return f.Path }
 
 // Status captures the full live snapshot of a repository.
 type Status struct {
-	Branch      string
-	HeadOID     string
-	Detached    bool
-	Unborn      bool
-	Upstream    string
-	Ahead       int
-	Behind      int
-	Files       []ChangedFile
-	State       RepoState
-	HasRemote   bool
-	RemoteName  string
-	RemoteURL   string
-	GitHubOwner string
-	GitHubRepo  string
-	StashCount  int
-	Stashes     []StashEntry
-	Missing     bool
+	Branch       string
+	HeadOID      string
+	Detached     bool
+	Unborn       bool
+	Upstream     string
+	UpstreamGone bool
+	Ahead        int
+	Behind       int
+	Files        []ChangedFile
+	State        RepoState
+	HasRemote    bool
+	RemoteName   string
+	RemoteURL    string
+	GitHubOwner  string
+	GitHubRepo   string
+	StashCount   int
+	Stashes      []StashEntry
+	Missing      bool
+}
+
+// NeedsPublish reports whether the current local branch has commits ready to
+// push to the remote because it has no upstream configured or its configured
+// upstream ref does not exist yet (for example after cloning an empty remote
+// repository or when the remote branch was deleted).
+func (s Status) NeedsPublish() bool {
+	return s.HasRemote && !s.Missing && !s.Detached && !s.Unborn && (s.Upstream == "" || s.UpstreamGone)
 }
 
 // ConflictCount returns the number of unmerged files.
@@ -200,6 +209,7 @@ func (c *Client) repoState(ctx context.Context, dir string) RepoState {
 
 func parsePorcelainV2(data []byte) *Status {
 	st := &Status{}
+	hasAB := false
 	records := bytes.Split(data, []byte{0})
 	for i := 0; i < len(records); i++ {
 		rec := string(records[i])
@@ -208,7 +218,9 @@ func parsePorcelainV2(data []byte) *Status {
 		}
 		switch rec[0] {
 		case '#':
-			parseHeader(st, rec)
+			if parseHeader(st, rec) {
+				hasAB = true
+			}
 		case '1':
 			// 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
 			parts := strings.SplitN(rec, " ", 9)
@@ -275,10 +287,13 @@ func parsePorcelainV2(data []byte) *Status {
 			}
 		}
 	}
+	if st.Upstream != "" && !hasAB && !st.Unborn && !st.Detached {
+		st.UpstreamGone = true
+	}
 	return st
 }
 
-func parseHeader(st *Status, line string) {
+func parseHeader(st *Status, line string) bool {
 	switch {
 	case strings.HasPrefix(line, "# branch.oid "):
 		oid := strings.TrimPrefix(line, "# branch.oid ")
@@ -305,7 +320,9 @@ func parseHeader(st *Status, line string) {
 				st.Behind, _ = strconv.Atoi(f[1:])
 			}
 		}
+		return true
 	}
+	return false
 }
 
 func classifyXY(x, y byte) FileStatus {

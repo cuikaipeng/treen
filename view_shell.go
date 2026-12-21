@@ -262,12 +262,12 @@ func (a *app) telemetryStatusBarView() {
 			// Upstream & ahead/behind counters.
 			ui.Show(func() bool {
 				st := a.status.Get()
-				return st.Upstream != "" || st.Ahead > 0 || st.Behind > 0
+				return (st.Upstream != "" && !st.UpstreamGone) || st.Ahead > 0 || st.Behind > 0
 			}, func() {
 				ui.Text(func() string {
 					st := a.status.Get()
 					parts := make([]string, 0, 3)
-					if st.Upstream != "" {
+					if st.Upstream != "" && !st.UpstreamGone {
 						parts = append(parts, st.Upstream)
 					}
 					if st.Behind > 0 {
@@ -942,7 +942,7 @@ func (a *app) toolbarToolsCluster() {
 func (a *app) syncButtonView() {
 	isPrimary := func() bool {
 		st := a.status.Get()
-		return st.HasRemote && !st.Missing && (st.Ahead > 0 || st.Behind > 0 || (st.Upstream == "" && !st.Detached && !st.Unborn))
+		return st.HasRemote && !st.Missing && (st.Ahead > 0 || st.Behind > 0 || st.NeedsPublish())
 	}
 
 	ui.Button("").
@@ -972,7 +972,7 @@ func (a *app) syncButtonView() {
 						switch {
 						case st.Behind > 0:
 							return "down"
-						case st.Ahead > 0 || (st.HasRemote && st.Upstream == "" && !st.Detached && !st.Unborn):
+						case st.Ahead > 0 || st.NeedsPublish():
 							return "up"
 						default:
 							return "fetch"
@@ -1022,7 +1022,7 @@ func (a *app) syncLabel() string {
 		remote = "origin"
 	}
 	switch {
-	case st.Upstream == "" && !st.Detached && !st.Unborn:
+	case st.NeedsPublish():
 		return locales.PublishBranch()
 	case st.Behind > 0 && st.Ahead > 0:
 		return fmt.Sprintf("%s ↓%d ↑%d", locales.PullOrigin(remote), st.Behind, st.Ahead)
@@ -1061,15 +1061,41 @@ func (a *app) morePopoverView(panel ui.Element) {
 		})
 	}
 
-	menuItem(icoRefresh, locales.Refresh, nil, a.refreshAll)
-	menuItem(icoDownload, func() string {
+	remoteName := func() string {
 		r := a.status.Get().RemoteName
 		if r == "" {
 			r = "origin"
 		}
-		return locales.FetchOrigin(r)
-	}, func() bool { return !a.status.Get().HasRemote }, func() {
+		return r
+	}
+	canSync := func() bool {
+		st := a.status.Get()
+		return a.syncBusy.Get() == "" && st.HasRemote && !st.Missing
+	}
+	canPushPull := func() bool {
+		st := a.status.Get()
+		return canSync() && !st.Detached && !st.Unborn
+	}
+
+	menuItem(icoRefresh, locales.Refresh, nil, a.refreshAll)
+	menuItem(icoDownload, func() string {
+		return locales.FetchOrigin(remoteName())
+	}, func() bool { return !canSync() }, func() {
 		a.fetch(a.activePath.Peek())
+	})
+	menuItem(icoArrowDn, func() string {
+		return locales.PullOrigin(remoteName())
+	}, func() bool {
+		st := a.status.Get()
+		return !canPushPull() || st.Upstream == "" || st.UpstreamGone
+	}, a.pull)
+	menuItem(icoArrowUp, func() string {
+		if a.status.Get().NeedsPublish() {
+			return locales.PublishBranch()
+		}
+		return locales.PushOrigin(remoteName())
+	}, func() bool { return !canPushPull() }, func() {
+		a.push(a.status.Peek().NeedsPublish())
 	})
 	ui.Divider().Style(s.Margin(3, 4))
 	menuItem(icoArchive, locales.StashChanges, func() bool { return len(a.status.Get().Files) == 0 }, a.stashAll)

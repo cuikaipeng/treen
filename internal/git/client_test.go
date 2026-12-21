@@ -204,3 +204,80 @@ func TestParseGitHubRemoteAndIgnore(t *testing.T) {
 		t.Fatalf("unexpected .gitignore: %q", string(data))
 	}
 }
+
+func TestEmptyRemoteCloneNeedsPublishAndPush(t *testing.T) {
+	ctx := context.Background()
+	c := New()
+
+	bareDir := filepath.Join(t.TempDir(), "remote.git")
+	if _, _, err := c.run(ctx, "", "", "init", "--bare", bareDir); err != nil {
+		t.Fatalf("init bare remote: %v", err)
+	}
+
+	workDir := filepath.Join(t.TempDir(), "local")
+	if err := c.Clone(ctx, bareDir, workDir); err != nil {
+		t.Fatalf("clone empty remote: %v", err)
+	}
+	if _, _, err := c.run(ctx, workDir, "", "config", "user.name", "Ada Lovelace"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.run(ctx, workDir, "", "config", "user.email", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.run(ctx, workDir, "", "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before any commits, the branch is unborn and cannot be published yet.
+	st, err := c.Status(ctx, workDir)
+	if err != nil {
+		t.Fatalf("status unborn clone: %v", err)
+	}
+	if !st.Unborn || !st.HasRemote || st.NeedsPublish() {
+		t.Fatalf("unexpected unborn clone status: %+v", st)
+	}
+
+	// After the first local commit, git configures branch.<name>.remote/merge
+	// even though origin/<branch> does not exist yet (upstream gone).
+	if err := os.WriteFile(filepath.Join(workDir, "README.md"), []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CommitChanges(ctx, workDir, "feat: initial commit", "", []ChangedFile{{Path: "README.md"}}, true, false, true); err != nil {
+		t.Fatalf("initial commit: %v", err)
+	}
+
+	st, err = c.Status(ctx, workDir)
+	if err != nil {
+		t.Fatalf("status after commit: %v", err)
+	}
+	if !st.UpstreamGone || !st.NeedsPublish() {
+		t.Fatalf("expected UpstreamGone and NeedsPublish after committing to empty-remote clone, got %+v", st)
+	}
+
+	// Publishing sets up the remote ref and clears UpstreamGone.
+	if err := c.Push(ctx, workDir, st.RemoteName, st.Branch, true); err != nil {
+		t.Fatalf("publish push: %v", err)
+	}
+	st, err = c.Status(ctx, workDir)
+	if err != nil {
+		t.Fatalf("status after push: %v", err)
+	}
+	if st.UpstreamGone || st.NeedsPublish() || st.Ahead != 0 || st.Behind != 0 {
+		t.Fatalf("expected synced status after publish, got %+v", st)
+	}
+
+	// A subsequent commit reports Ahead == 1 without UpstreamGone.
+	if err := os.WriteFile(filepath.Join(workDir, "README.md"), []byte("# Hello v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CommitChanges(ctx, workDir, "docs: update readme", "", []ChangedFile{{Path: "README.md"}}, true, false, false); err != nil {
+		t.Fatalf("second commit: %v", err)
+	}
+	st, err = c.Status(ctx, workDir)
+	if err != nil {
+		t.Fatalf("status ahead: %v", err)
+	}
+	if st.UpstreamGone || st.NeedsPublish() || st.Ahead != 1 {
+		t.Fatalf("expected Ahead=1 without UpstreamGone, got %+v", st)
+	}
+}

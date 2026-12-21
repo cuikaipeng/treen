@@ -73,6 +73,40 @@ func (a *app) cleanRepoView() {
 				)
 			})
 
+			ui.Show(func() bool {
+				st := a.status.Get()
+				return st.HasRemote && !st.Missing && (st.NeedsPublish() || st.Ahead > 0)
+			}, func() {
+				pushLabel := func() string {
+					if a.syncBusy.Get() == "push" {
+						return locales.Pushing()
+					}
+					st := a.status.Get()
+					if st.NeedsPublish() {
+						return locales.PublishBranch()
+					}
+					remote := st.RemoteName
+					if remote == "" {
+						remote = "origin"
+					}
+					return fmt.Sprintf("%s ↑%d", locales.PushOrigin(remote), st.Ahead)
+				}
+				ui.Button("").
+					Key("clean-push-button").
+					Label(pushLabel).
+					Disabled(func() bool { return a.syncBusy.Get() != "" }).
+					Style(stPillPrimary, s.Margin(4, 0, 0, 0)).
+					OnClick(func() { a.push(a.status.Peek().NeedsPublish()) }).
+					Children(func() {
+						ui.Show(
+							func() bool { return a.syncBusy.Get() == "push" },
+							func() { ui.Spinner().Style(s.Width(13), s.Height(13)) },
+							func() { ui.Icon(icoArrowUp).Style(stIcon14) },
+						)
+						ui.Text(pushLabel).Style(stTabular, s.NoWrap(true))
+					})
+			})
+
 			ui.Row().Style(s.Gap(8), s.Margin(6, 0, 0, 0), s.Align(s.Center)).Children(func() {
 				ui.Button("").
 					Style(stPillBtn).

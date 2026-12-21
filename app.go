@@ -1692,7 +1692,7 @@ func (a *app) runSync() {
 		return
 	}
 	switch {
-	case st.Upstream == "" && !st.Detached && !st.Unborn:
+	case st.NeedsPublish():
 		a.push(true)
 	case st.Behind > 0:
 		a.pull()
@@ -1765,17 +1765,21 @@ func (a *app) push(publish bool) {
 		return
 	}
 	st := a.status.Peek()
+	if !st.HasRemote || st.Missing || st.Detached || st.Unborn {
+		return
+	}
 	remote := st.RemoteName
 	if remote == "" {
 		remote = "origin"
 	}
 	branch := st.Branch
+	setUpstream := publish || st.Upstream == "" || st.UpstreamGone
 	a.syncBusy.Set("push")
 	a.errBanner.Set("")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		err := a.git.Push(ctx, dir, remote, branch, publish || st.Upstream == "")
+		err := a.git.Push(ctx, dir, remote, branch, setUpstream)
 		a.post(func() {
 			a.syncBusy.Set("")
 			if err != nil {
@@ -1783,7 +1787,7 @@ func (a *app) push(publish bool) {
 				return
 			}
 			a.undoInfo.Set(nil)
-			if publish {
+			if setUpstream {
 				a.toast(locales.Published(branch))
 			} else {
 				a.toast(locales.Pushed(remote))

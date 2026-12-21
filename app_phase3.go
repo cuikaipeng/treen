@@ -622,7 +622,7 @@ func (a *app) runCommand(id string) {
 	case id == "cmd:pull":
 		a.pull()
 	case id == "cmd:push":
-		a.push(a.status.Peek().Upstream == "")
+		a.push(a.status.Peek().NeedsPublish())
 	case id == "cmd:refresh":
 		a.refreshAll()
 	case id == "cmd:changes":

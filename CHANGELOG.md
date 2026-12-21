@@ -3,6 +3,12 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.3
+
+- Fix missing Publish/Push button when cloning an empty remote repository (or when a branch's tracked remote ref is gone): detect missing upstream refs from `git status --porcelain=v2` and surface **Publish branch** (`git push -u`) instead of falling back to **Fetch**.
+- Add explicit **Pull** and **Push / Publish branch** actions to the toolbar `···` overflow menu and align Command Palette (`⌘K` / `Ctrl+K`) sync commands with unpublished branch state.
+- Show a primary **Publish branch** / **Push** button in the clean working tree view whenever the current branch is unpublished or has unpushed commits.
+
 ## 0.1.2
 
 - Fix long filenames in the Changes and History/Stash file lists overflowing over status badges; keep filenames readable while collapsing directory paths first, cleanly truncate very long names with an ellipsis, and show the full path in a hover tooltip.

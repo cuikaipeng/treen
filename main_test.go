@@ -655,3 +655,88 @@ func TestCommitPrefixSuggestions(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestEmptyRemoteClonePublishAndPushUI(t *testing.T) {
+	mygo.App.SetLocale("en")
+	ctx := context.Background()
+	gc := git.New()
+
+	bareDir := filepath.Join(t.TempDir(), "origin.git")
+	if out, err := exec.Command("git", "init", "--bare", bareDir).CombinedOutput(); err != nil {
+		t.Fatalf("init bare: %v (%s)", err, out)
+	}
+	repoDir := filepath.Join(t.TempDir(), "website")
+	if err := gc.Clone(ctx, bareDir, repoDir); err != nil {
+		t.Fatalf("clone empty remote: %v", err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	runGit("config", "user.name", "Ada Lovelace")
+	runGit("config", "user.email", "ada@example.com")
+	runGit("config", "commit.gpgsign", "false")
+	if err := os.WriteFile(filepath.Join(repoDir, "index.html"), []byte("<h1>Hi</h1>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "index.html")
+	runGit("commit", "-m", "feat: initial site")
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return a.status.Peek().NeedsPublish() }, "empty-remote clone detected as NeedsPublish")
+
+	if !a.status.Peek().UpstreamGone {
+		t.Fatalf("expected UpstreamGone=true, got %+v", a.status.Peek())
+	}
+	if got := a.syncLabel(); got != "Publish branch" {
+		t.Fatalf("syncLabel() = %q, want %q", got, "Publish branch")
+	}
+	if !tt.HasText("Publish branch") {
+		t.Fatalf("expected Publish branch button visible, texts=%q", tt.Texts())
+	}
+
+	// Overflow menu exposes explicit Fetch, Pull, and Push/Publish actions.
+	a.morePopOpen.Set(true)
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("Fetch origin") || !tt.HasText("Pull origin") {
+		t.Fatalf("expected Fetch origin and Pull origin in more menu, texts=%q", tt.Texts())
+	}
+	a.morePopOpen.Set(false)
+	tt.Advance(16 * time.Millisecond)
+
+	// Publishing via sync button pushes the branch and transitions to Fetch origin.
+	a.runSync()
+	waitUntil(t, tt, func() bool {
+		st := a.status.Peek()
+		return a.syncBusy.Peek() == "" && !st.NeedsPublish() && !st.UpstreamGone
+	}, "branch published")
+	if got := a.syncLabel(); got != "Fetch origin" {
+		t.Fatalf("after publish, syncLabel() = %q, want %q", got, "Fetch origin")
+	}
+
+	// Making a second commit transitions both toolbar and clean pane to Push origin ↑1.
+	if err := os.WriteFile(filepath.Join(repoDir, "index.html"), []byte("<h1>Hi v2</h1>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "index.html")
+	runGit("commit", "-m", "feat: update site")
+	a.refreshStatus(false)
+	waitUntil(t, tt, func() bool { return a.status.Peek().Ahead == 1 }, "ahead == 1")
+	if got := a.syncLabel(); got != "Push origin ↑1" {
+		t.Fatalf("ahead syncLabel() = %q, want %q", got, "Push origin ↑1")
+	}
+	if !tt.HasText("Push origin ↑1") {
+		t.Fatalf("expected Push origin ↑1 visible, texts=%q", tt.Texts())
+	}
+
+	checkSignalHygiene(t, tt)
+}

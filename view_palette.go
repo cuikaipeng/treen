@@ -25,12 +25,18 @@ func (a *app) commandPaletteView() {
 		hasGH := st.GitHubOwner != ""
 		hasState := st.State != git.StateNormal
 
+		pushTitle := locales.PushOrigin(remote)
+		if st.NeedsPublish() {
+			pushTitle = locales.PublishBranch()
+		}
+		canBranchSync := hasRepo && st.HasRemote && !st.Missing && !st.Detached && !st.Unborn
+
 		out := []command.Item{
 			{ID: "cmd:changes", Title: locales.ShowChanges(), Keywords: "changes diff 变更 差异", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key1}, Disabled: !hasRepo},
 			{ID: "cmd:history", Title: locales.ShowHistory(), Keywords: "history log commits 历史 提交", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.Key2}, Disabled: !hasRepo},
-			{ID: "cmd:fetch", Title: locales.FetchOrigin(remote), Keywords: "fetch sync 获取 同步", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyT}, Disabled: !hasRepo || !st.HasRemote},
-			{ID: "cmd:pull", Title: locales.PullOrigin(remote), Keywords: "pull sync 拉取", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}, Disabled: !hasRepo || !st.HasRemote},
-			{ID: "cmd:push", Title: locales.PushOrigin(remote), Keywords: "push publish 推送 发布", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.KeyP}, Disabled: !hasRepo || !st.HasRemote},
+			{ID: "cmd:fetch", Title: locales.FetchOrigin(remote), Keywords: "fetch sync 获取 同步", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyT}, Disabled: !hasRepo || !st.HasRemote || st.Missing},
+			{ID: "cmd:pull", Title: locales.PullOrigin(remote), Keywords: "pull sync 拉取", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyP}, Disabled: !canBranchSync || st.Upstream == "" || st.UpstreamGone},
+			{ID: "cmd:push", Title: pushTitle, Keywords: "push publish 推送 发布", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.KeyP}, Disabled: !canBranchSync},
 			{ID: "cmd:refresh", Title: locales.Refresh(), Keywords: "refresh reload status 刷新 状态", Shortcut: command.Shortcut{Mods: ui.Cmd, Key: ui.KeyR}, Disabled: !hasRepo},
 			{ID: "cmd:new-branch", Title: locales.NewBranch(), Keywords: "branch create new 分支 新建", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyN}, Disabled: !hasRepo},
 			{ID: "cmd:compare", Title: locales.Compare(), Keywords: "compare branch diff 对比 分支", Shortcut: command.Shortcut{Mods: ui.Cmd | ui.Shift, Key: ui.KeyB}, Disabled: !hasRepo},
