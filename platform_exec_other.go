@@ -5,3 +5,5 @@ package main
 import "os/exec"
 
 func hideCmdWindow(*exec.Cmd) {}
+
+func platformExtraPATHDirs() []string { return nil }

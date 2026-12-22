@@ -3,6 +3,13 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.5
+
+- Reuse Treen's signed-in GitHub token automatically for `https://github.com` Git network operations (`fetch`, `pull`, `push`, `clone`, `checkout PR`, `push tag`) via a URL-scoped `GIT_CONFIG_COUNT` credential helper (with automatic fallback for multi-account/SSO repos), eliminating repeated Windows Git Credential Manager `127.0.0.1` browser OAuth hangs.
+- Improve Windows Git subprocess handling: switch to `CREATE_NO_WINDOW` instead of `SW_HIDE`, ensure `NO_PROXY` always bypasses `localhost` and `127.0.0.1` when proxy env vars are active, raise interactive sync timeouts to 5 minutes, and disable interactive GCM prompts (`GCM_INTERACTIVE=never`) during quiet background auto-fetch.
+- Replace Windows' oversized 46×44 caption button overlay with compact, theme-matched rounded Minimize, Maximize/Restore, and Close controls across all four themes and the welcome screen while preserving native Windows 11 Snap Layouts via `MaximizeButton()`.
+- Fix live `gh` CLI detection without restarting Treen on Windows: read live Windows Registry `PATH` / environment variables (including WinGet, Scoop, and Chocolatey locations), query `gh auth token --hostname github.com`, respect live Windows System Proxy settings for GitHub API requests, and automatically re-check `gh` authentication when refocusing Treen.
+
 ## 0.1.4
 
 - Add a smooth, critically damped spring animation when expanding and collapsing the left repository sidebar, with paint-time sliding and subtle fade so sidebar rows never reflow or jitter mid-transition, full support for mid-flight reversal and system Reduce Motion, and synchronized macOS traffic-light clearance across all four themes.

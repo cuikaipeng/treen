@@ -101,6 +101,8 @@ type app struct {
 
 	summariesInFlight bool
 	lastSummariesAt   time.Time
+	ghAutoInFlight    bool
+	lastGHAutoAt      time.Time
 
 	statusGen atomic.Uint64
 	diffGen   atomic.Uint64
@@ -121,8 +123,11 @@ type app struct {
 	sidebarWidth      *ui.Signal[float32]
 	listWidth         *ui.Signal[float32]
 	historyFilesWidth *ui.Signal[float32]
-	sidebarCollapsed  *ui.Signal[bool]
-	sidebarOpen       *ui.Animated
+	sidebarCollapsed     *ui.Signal[bool]
+	sidebarOpen          *ui.Animated
+	customWindowControls bool
+	windowMaximized      *ui.Signal[bool]
+	windowFullScreen     *ui.Signal[bool]
 	editorCmd         *ui.Signal[string]
 	terminalCmd       *ui.Signal[string]
 	cloneDir          *ui.Signal[string]
@@ -382,7 +387,10 @@ func newApp(statePath string, testMode bool) *app {
 		sidebarWidth:      ui.NewSignal(st.Prefs.SidebarWidth),
 		listWidth:         ui.NewSignal(st.Prefs.ListWidth),
 		historyFilesWidth: ui.NewSignal(st.Prefs.HistoryFilesWidth),
-		sidebarCollapsed:  ui.NewSignal(st.Prefs.SidebarCollapsed),
+		sidebarCollapsed:     ui.NewSignal(st.Prefs.SidebarCollapsed),
+		customWindowControls: isWindows(),
+		windowMaximized:      ui.NewSignal(false),
+		windowFullScreen:     ui.NewSignal(false),
 		editorCmd:         ui.NewSignal(st.Prefs.Editor),
 		terminalCmd:       ui.NewSignal(st.Prefs.Terminal),
 		cloneDir:          ui.NewSignal(st.Prefs.CloneDir),
@@ -555,6 +563,7 @@ func newApp(statePath string, testMode bool) *app {
 		deviceBusy:       ui.NewSignal(false),
 		deviceErr:        ui.NewSignal(""),
 	}
+	a.git.GitHubToken = a.getGHToken
 	a.palette.Width = 580
 	a.palette.Height = 360
 	a.mdOpts = markdown.Options{
@@ -1197,6 +1206,7 @@ func (a *app) onWindowActivated() {
 		a.refreshStatus(false)
 	}
 	a.refreshAllSummariesForce(false)
+	a.autoDetectGitHubCLI()
 }
 
 // refreshAll performs an explicit user-triggered refresh of the active
@@ -1715,7 +1725,7 @@ func (a *app) fetch(dir string) {
 	a.syncBusy.Set("fetch")
 	a.errBanner.Set("")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		err := a.git.Fetch(ctx, dir, remote)
 		a.post(func() {
@@ -1743,7 +1753,7 @@ func (a *app) pull() {
 	a.syncBusy.Set("pull")
 	a.errBanner.Set("")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		err := a.git.Pull(ctx, dir)
 		a.post(func() {
@@ -1778,7 +1788,7 @@ func (a *app) push(publish bool) {
 	a.syncBusy.Set("push")
 	a.errBanner.Set("")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		err := a.git.Push(ctx, dir, remote, branch, setUpstream)
 		a.post(func() {
@@ -2293,6 +2303,45 @@ func (a *app) initGitHubAuth() {
 	}()
 }
 
+func (a *app) autoDetectGitHubCLI() {
+	if a.testMode || a.ghUser.Peek() != nil || !a.useGHCLI.Peek() || a.ghDetectBusy.Peek() {
+		return
+	}
+	a.mu.Lock()
+	if a.ghAutoInFlight || time.Since(a.lastGHAutoAt) < 5*time.Second {
+		a.mu.Unlock()
+		return
+	}
+	a.ghAutoInFlight = true
+	a.lastGHAutoAt = time.Now()
+	a.mu.Unlock()
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.ghAutoInFlight = false
+			a.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		tok, err := github.DetectGHTokenDetail(ctx)
+		if err != nil || tok == "" {
+			return
+		}
+		u, err := github.New(tok).CurrentUser(ctx)
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			if a.ghUser.Peek() != nil {
+				return
+			}
+			a.ghDetectErr.Set("")
+			a.setGHToken(tok, github.AuthGHCLI, u)
+			a.ghRepos.Set(nil)
+		})
+	}()
+}
+
 func (a *app) detectGitHubCLI() {
 	if a.ghDetectBusy.Peek() {
 		return
@@ -2302,10 +2351,11 @@ func (a *app) detectGitHubCLI() {
 	if a.testMode {
 		return
 	}
+	ensureDesktopPATH()
 	a.ghDetectBusy.Set(true)
 	a.ghDetectErr.Set("")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		tok, err := github.DetectGHTokenDetail(ctx)
 		if err != nil {
@@ -2447,7 +2497,7 @@ func (a *app) checkoutPR(pr github.PullRequest) {
 	a.errBanner.Set("")
 	a.branchPopOpen.Set(false)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		err := a.git.CheckoutPR(ctx, dir, st.RemoteName, pr.Number, pr.Head.Ref)
 		a.post(func() {
@@ -2574,6 +2624,33 @@ func (a *app) openRenameBranchDialog(name string) {
 func (a *app) toggleSidebar() {
 	a.sidebarCollapsed.Set(!a.sidebarCollapsed.Peek())
 	a.saveState()
+}
+
+func (a *app) minimizeWindow() {
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w != nil {
+		w.Minimize()
+	}
+}
+
+func (a *app) toggleMaximizeWindow() {
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w != nil {
+		w.ToggleMaximize()
+	}
+}
+
+func (a *app) closeWindow() {
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w != nil {
+		w.Close()
+	}
 }
 
 func (a *app) toggleDiffLayout() {

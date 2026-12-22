@@ -23,7 +23,8 @@ func primaryMod() ui.Modifiers {
 	return ui.Ctrl
 }
 
-func isMac() bool { return runtime.GOOS == "darwin" }
+func isMac() bool     { return runtime.GOOS == "darwin" }
+func isWindows() bool { return runtime.GOOS == "windows" }
 
 // ensureDesktopPATH appends common package-manager and user bin directories to PATH
 // when Treen is launched as a GUI app (e.g., macOS Finder/Dock where PATH defaults to
@@ -63,17 +64,28 @@ func ensureDesktopPATH() {
 			)
 		}
 	case "windows":
+		extras = append(extras, platformExtraPATHDirs()...)
 		if pf := os.Getenv("ProgramFiles"); pf != "" {
 			extras = append(extras,
 				filepath.Join(pf, "Git", "cmd"),
 				filepath.Join(pf, "GitHub CLI"),
 			)
 		}
+		if pf86 := os.Getenv("ProgramFiles(x86)"); pf86 != "" {
+			extras = append(extras, filepath.Join(pf86, "GitHub CLI"))
+		}
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
 			extras = append(extras,
 				filepath.Join(local, "Programs", "GitHub CLI"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links"),
 				filepath.Join(local, "Programs", "Microsoft VS Code", "bin"),
 			)
+		}
+		if home != "" {
+			extras = append(extras, filepath.Join(home, "scoop", "shims"))
+		}
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			extras = append(extras, filepath.Join(pd, "chocolatey", "bin"))
 		}
 	}
 

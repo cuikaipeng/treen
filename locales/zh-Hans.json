@@ -388,5 +388,8 @@
   "commitTypePerf": "性能优化",
   "commitTypeBuild": "构建与依赖",
   "commitTypeCI": "持续集成",
-  "commitTypeRevert": "回滚提交"
+  "commitTypeRevert": "回滚提交",
+  "windowMinimize": "最小化",
+  "windowMaximize": "最大化",
+  "windowRestore": "还原"
 }

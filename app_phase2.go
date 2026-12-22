@@ -1098,7 +1098,7 @@ func (a *app) pushTag(name string) {
 	a.syncBusy.Set("push")
 	a.errBanner.Set("")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		err := a.git.PushTag(ctx, dir, remote, name)
 		a.post(func() {

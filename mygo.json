@@ -2,7 +2,7 @@
   "name": "Treen",
   "slug": "treen",
   "identifier": "io.github.cuikaipeng.treen",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "copyright": "© 2026 Treen Contributors",
   "out": "build",
   "i18n": {

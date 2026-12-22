@@ -125,7 +125,8 @@ func New(token string) *Client {
 		BaseURL: defaultBaseURL,
 		Token:   strings.TrimSpace(token),
 		HTTPClient: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout:   15 * time.Second,
+			Transport: liveTransport,
 		},
 	}
 }
@@ -134,59 +135,68 @@ func findGHBinary() (string, error) {
 	if p, err := exec.LookPath("gh"); err == nil {
 		return p, nil
 	}
-	home, _ := os.UserHomeDir()
-	var candidates []string
-	switch runtime.GOOS {
-	case "darwin":
-		candidates = []string{
-			"/opt/homebrew/bin/gh",
-			"/usr/local/bin/gh",
-			"/opt/local/bin/gh",
-			"/nix/var/nix/profiles/default/bin/gh",
-		}
-		if home != "" {
-			candidates = append(candidates,
-				filepath.Join(home, ".local", "bin", "gh"),
-				filepath.Join(home, ".nix-profile", "bin", "gh"),
-			)
-		}
-	case "linux":
-		candidates = []string{
-			"/usr/local/bin/gh",
-			"/usr/bin/gh",
-			"/snap/bin/gh",
-			"/home/linuxbrew/.linuxbrew/bin/gh",
-		}
-		if home != "" {
-			candidates = append(candidates, filepath.Join(home, ".local", "bin", "gh"))
-		}
-	case "windows":
-		if pf := os.Getenv("ProgramFiles"); pf != "" {
-			candidates = append(candidates, filepath.Join(pf, "GitHub CLI", "gh.exe"))
-		}
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			candidates = append(candidates, filepath.Join(local, "Programs", "GitHub CLI", "gh.exe"))
-		}
+	binName := "gh"
+	if runtime.GOOS == "windows" {
+		binName = "gh.exe"
 	}
-	for _, c := range candidates {
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c, nil
+	seen := make(map[string]struct{})
+	for _, dir := range platformGHSearchDirs() {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, binName)
+		key := cand
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand, nil
 		}
 	}
 	return "", ErrGHNotFound
 }
 
-// DetectGHTokenDetail locates the local `gh` CLI (checking common Homebrew / OS install
-// locations when launched from a GUI app with minimal PATH) and reads its active token.
+// DetectGHTokenDetail locates the local `gh` CLI (checking live OS PATH and common
+// package-manager install locations, even if `gh` was installed after the app started)
+// and reads its active github.com token.
 func DetectGHTokenDetail(ctx context.Context) (string, error) {
-	bin, err := findGHBinary()
-	if err != nil {
+	bin, findErr := findGHBinary()
+	if findErr == nil {
+		tok, err := runGHAuthToken(ctx, bin, "auth", "token", "--hostname", "github.com")
+		if err != nil {
+			// Fall back to plain `gh auth token` for older gh releases or non-default host setups.
+			if tok2, err2 := runGHAuthToken(ctx, bin, "auth", "token"); err2 == nil {
+				return tok2, nil
+			} else if errors.Is(err2, ErrGHNotLoggedIn) {
+				err = err2
+			}
+		} else {
+			return tok, nil
+		}
+		if envTok := firstNonEmpty(platformLiveEnv("GH_TOKEN"), platformLiveEnv("GITHUB_TOKEN")); envTok != "" {
+			return envTok, nil
+		}
 		return "", err
 	}
+	if envTok := firstNonEmpty(platformLiveEnv("GH_TOKEN"), platformLiveEnv("GITHUB_TOKEN")); envTok != "" {
+		return envTok, nil
+	}
+	return "", findErr
+}
+
+func runGHAuthToken(ctx context.Context, bin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "auth", "token")
+	cmd := exec.CommandContext(ctx, bin, args...)
 	hideWindow(cmd)
+	if cfgDir := platformLiveEnv("GH_CONFIG_DIR"); cfgDir != "" && os.Getenv("GH_CONFIG_DIR") == "" {
+		cmd.Env = append(os.Environ(), "GH_CONFIG_DIR="+cfgDir)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -196,7 +206,9 @@ func DetectGHTokenDetail(ctx context.Context) (string, error) {
 		if strings.Contains(low, "no oauth token") ||
 			strings.Contains(low, "not logged") ||
 			strings.Contains(low, "gh auth login") ||
-			strings.Contains(low, "no accounts") {
+			strings.Contains(low, "no accounts") ||
+			strings.Contains(low, "failed to get token") ||
+			strings.Contains(low, "not found") {
 			return "", ErrGHNotLoggedIn
 		}
 		if msg != "" {

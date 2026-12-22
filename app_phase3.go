@@ -384,10 +384,10 @@ func (a *app) runQuietAutoFetch(ctx context.Context) {
 		if a.syncBusy.Peek() != "" {
 			return
 		}
-		fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		fctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		remotes, err := a.git.Remotes(fctx, p)
 		if err == nil && len(remotes) > 0 {
-			_ = a.git.Fetch(fctx, p, "")
+			_ = a.git.FetchQuiet(fctx, p, "")
 		}
 		cancel()
 	}

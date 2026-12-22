@@ -803,3 +803,49 @@ func TestSidebarToggleAnimation(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestWindowsCustomCaptionControls(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repo := makeDemoRepo(t, "win-ctrl")
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	a.customWindowControls = true
+	tt := ui.NewTester(a.view, 1280, 800)
+
+	// Welcome screen (no repo yet) still exposes compact controls and Windows 11 snap target.
+	for _, th := range []string{themeFrost, themeInk, themeGraphite, themeGrove} {
+		a.setThemeName(th)
+		tt.Advance(16 * time.Millisecond)
+		r := tt.MaximizeButton()
+		if r.W != 28 || r.H != 26 {
+			t.Fatalf("welcome theme %s: MaximizeButton bounds = %+v, want 28x26", th, r)
+		}
+	}
+
+	// Active repo across all four themes exposes compact 28x26 controls and live Restore state.
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return a.status.Peek().Branch != "" }, "repo loaded")
+	for _, th := range []string{themeFrost, themeInk, themeGraphite, themeGrove} {
+		a.setThemeName(th)
+		tt.Advance(16 * time.Millisecond)
+		r := tt.MaximizeButton()
+		if r.W != 28 || r.H != 26 {
+			t.Fatalf("workspace theme %s: MaximizeButton bounds = %+v, want 28x26", th, r)
+		}
+	}
+
+	// Maximized state switches label to Restore; full-screen hides controls cleanly.
+	a.windowMaximized.Set(true)
+	tt.Advance(16 * time.Millisecond)
+	if _, ok := tt.Find("Restore"); !ok {
+		t.Fatalf("expected Restore button label when maximized")
+	}
+	a.windowFullScreen.Set(true)
+	tt.Advance(16 * time.Millisecond)
+	if r := tt.MaximizeButton(); r.W != 0 || r.H != 0 {
+		t.Fatalf("expected MaximizeButton hidden in fullscreen, got %+v", r)
+	}
+
+	checkSignalHygiene(t, tt)
+}

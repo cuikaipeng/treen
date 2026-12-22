@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -280,4 +281,73 @@ func TestEmptyRemoteCloneNeedsPublishAndPush(t *testing.T) {
 	if st.UpstreamGone || st.NeedsPublish() || st.Ahead != 1 {
 		t.Fatalf("expected Ahead=1 without UpstreamGone, got %+v", st)
 	}
+}
+
+func TestNetworkEnvAndGitHubCredentialHelper(t *testing.T) {
+	if got := ensureLoopbackNoProxy(""); got != "localhost,127.0.0.1" {
+		t.Fatalf("ensureLoopbackNoProxy('') = %q", got)
+	}
+	if got := ensureLoopbackNoProxy("corp.local, 127.0.0.1"); got != "corp.local,127.0.0.1,localhost" {
+		t.Fatalf("ensureLoopbackNoProxy existing = %q", got)
+	}
+
+	quietEnv := networkExtraEnv([]string{"HTTPS_PROXY=http://127.0.0.1:7890"}, false)
+	if lookupEnvFold(quietEnv, "GCM_INTERACTIVE") != "never" {
+		t.Fatalf("expected GCM_INTERACTIVE=never for quiet fetch, got %v", quietEnv)
+	}
+	if got := lookupEnvFold(quietEnv, "NO_PROXY"); got != "localhost,127.0.0.1" {
+		t.Fatalf("expected loopback NO_PROXY, got %q", got)
+	}
+	interactiveEnv := networkExtraEnv([]string{"PATH=/usr/bin"}, true)
+	if len(interactiveEnv) != 0 {
+		t.Fatalf("expected no extra env for interactive call without proxy, got %v", interactiveEnv)
+	}
+
+	// Preserves existing GIT_CONFIG_COUNT entries.
+	base := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Ada"}
+	ghEnv := appendGitHubCredentialEnv(base, nil, "ghp_test_token_42")
+	if lookupEnvFold(ghEnv, "GIT_CONFIG_COUNT") != "3" {
+		t.Fatalf("expected GIT_CONFIG_COUNT=3, got %v", ghEnv)
+	}
+	if lookupEnvFold(ghEnv, "GIT_CONFIG_KEY_1") != "credential.https://github.com.helper" ||
+		lookupEnvFold(ghEnv, "GIT_CONFIG_VALUE_1") != "" ||
+		lookupEnvFold(ghEnv, "GIT_CONFIG_KEY_2") != "credential.https://github.com.helper" {
+		t.Fatalf("unexpected credential helper env: %v", ghEnv)
+	}
+
+	// End-to-end verification with real `git credential fill` & `approve`.
+	ctx := context.Background()
+	c := New()
+	globalCfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(globalCfg, []byte("[credential]\n\thelper = !echo GLOBAL_SHOULD_NOT_RUN >&2; exit 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	credEnv := append(appendGitHubCredentialEnv(nil, nil, "ghp_test_token_42"),
+		"GIT_CONFIG_GLOBAL="+globalCfg,
+		"GIT_CONFIG_SYSTEM="+os.DevNull,
+	)
+	out, stderr, err := c.runEnv(ctx, "", "protocol=https\nhost=github.com\n\n", credEnv, "credential", "fill")
+	if err != nil {
+		t.Fatalf("git credential fill for github.com failed: %v (stderr=%s)", err, stderr)
+	}
+	if got := string(out); got == "" || !containsAll(got, "username=x-access-token", "password=ghp_test_token_42") {
+		t.Fatalf("unexpected github.com credential fill output: %q", got)
+	}
+	if _, stderr, err := c.runEnv(ctx, "", "protocol=https\nhost=github.com\nusername=x-access-token\npassword=ghp_test_token_42\n\n", credEnv, "credential", "approve"); err != nil {
+		t.Fatalf("git credential approve failed: %v (stderr=%s)", err, stderr)
+	}
+	// Non-GitHub hosts must NOT receive the GitHub token.
+	out, _, err = c.runEnv(ctx, "", "protocol=https\nhost=gitlab.com\n\n", credEnv, "credential", "fill")
+	if err == nil || containsAll(string(out), "ghp_test_token_42") {
+		t.Fatalf("expected gitlab.com not to use GitHub token, err=%v out=%q", err, out)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if !strings.Contains(s, sub) {
+			return false
+		}
+	}
+	return true
 }

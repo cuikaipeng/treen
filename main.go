@@ -70,22 +70,29 @@ func main() {
 			tbStyle = mygo.TitleBarHiddenInset
 		}
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "Treen",
-			Width:           1280,
-			Height:          800,
-			MinWidth:        900,
-			MinHeight:       580,
-			StateKey:        "main",
-			TitleBarStyle:   tbStyle,
-			TitleBarHeight:  44,
-			AutoHideMenuBar: true,
-			Vibrancy:        mygo.VibrancySidebar,
-			BackgroundColor: "light-dark(#e7ecf4, #0f1218)",
-			Content:         ui.View(a.view),
+			Title:             "Treen",
+			Width:             1280,
+			Height:            800,
+			MinWidth:          900,
+			MinHeight:         580,
+			StateKey:          "main",
+			TitleBarStyle:     tbStyle,
+			TitleBarHeight:    44,
+			HideWindowButtons: isWindows(),
+			AutoHideMenuBar:   true,
+			Vibrancy:          mygo.VibrancySidebar,
+			BackgroundColor:   "light-dark(#e7ecf4, #0f1218)",
+			Content:           ui.View(a.view),
 		})
 		a.mu.Lock()
 		a.win = win
 		a.mu.Unlock()
+		a.windowMaximized.Set(win.IsMaximized())
+		a.windowFullScreen.Set(win.IsFullScreen())
+		win.OnMaximize(func() { a.post(func() { a.windowMaximized.Set(true) }) })
+		win.OnUnmaximize(func() { a.post(func() { a.windowMaximized.Set(false) }) })
+		win.OnEnterFullScreen(func() { a.post(func() { a.windowFullScreen.Set(true) }) })
+		win.OnLeaveFullScreen(func() { a.post(func() { a.windowFullScreen.Set(false) }) })
 		a.syncWindowMaterial()
 		win.OnFocus(a.onWindowActivated)
 		win.OnRestore(a.onWindowActivated)

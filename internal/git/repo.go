@@ -33,7 +33,7 @@ func (c *Client) Clone(ctx context.Context, rawURL, destDir string) error {
 	if err := os.MkdirAll(filepath.Dir(destDir), 0o755); err != nil {
 		return err
 	}
-	_, _, err := c.run(ctx, "", "", "clone", rawURL, destDir)
+	_, _, err := c.runNetwork(ctx, "", true, "clone", rawURL, destDir)
 	return err
 }
 

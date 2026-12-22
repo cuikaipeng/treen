@@ -288,12 +288,13 @@ func (a *app) commandTitlebarView() {
 				)
 			})
 
-		// Right cluster: Sync pill + quick tool icons.
+		// Right cluster: Sync pill + quick tool icons + Windows caption controls.
 		ui.Row().Style(stGrowRow, s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 			ui.Show(hasRepo, func() {
 				a.syncButtonView()
 				a.toolbarToolsCluster()
 			})
+			a.windowControlsView(hasRepo)
 		})
 	})
 }
@@ -794,7 +795,7 @@ func (a *app) toolbarView() {
 			ui.Spacer()
 		})
 
-		// Right cluster: Sync button + tool icons.
+		// Right cluster: Sync button + tool icons + Windows caption controls.
 		ui.Row().Style(
 			s.Gap(8),
 			s.Align(s.Center),
@@ -809,6 +810,86 @@ func (a *app) toolbarView() {
 		).Children(func() {
 			a.syncButtonView()
 			a.toolbarToolsCluster()
+			a.windowControlsView(func() bool { return true })
+		})
+	})
+}
+
+func (a *app) windowControlsView(showDivider func() bool) {
+	ui.Show(func() bool { return a.customWindowControls && !a.windowFullScreen.Get() }, func() {
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Shrink(0)).Children(func() {
+			if showDivider != nil {
+				ui.Show(showDivider, func() {
+					ui.Box().Style(
+						s.Width(1),
+						s.Height(14),
+						s.Margin(0, 4, 0, 2),
+						s.Background(func() s.Color { return a.pal().hair }),
+						s.Shrink(0),
+					)
+				})
+			}
+
+			winBtnRadius := func() float32 {
+				if a.pal().sharpStyle {
+					return 4
+				}
+				return 6
+			}
+			winBtnBase := s.Of(
+				stIconBtn,
+				s.Width(28),
+				s.Height(26),
+				s.Radius(winBtnRadius),
+				s.Shrink(0),
+			)
+
+			ui.Button("").
+				Key("win-minimize").
+				Label(locales.WindowMinimize).
+				Tooltip(locales.WindowMinimize).
+				Style(winBtnBase).
+				OnClick(a.minimizeWindow).
+				Children(func() { ui.Icon(icoWinMin).Style(stIcon12) })
+
+			ui.Button("").
+				Key("win-maximize").
+				MaximizeButton().
+				Label(func() string {
+					if a.windowMaximized.Get() {
+						return locales.WindowRestore()
+					}
+					return locales.WindowMaximize()
+				}).
+				Tooltip(func() string {
+					if a.windowMaximized.Get() {
+						return locales.WindowRestore()
+					}
+					return locales.WindowMaximize()
+				}).
+				Style(winBtnBase).
+				OnClick(a.toggleMaximizeWindow).
+				Children(func() {
+					ui.DynamicOn(a.windowMaximized.Get, func(maxed bool) {
+						if maxed {
+							ui.Icon(icoWinRestore).Style(stIcon12)
+						} else {
+							ui.Icon(icoWinMax).Style(stIcon12)
+						}
+					})
+				})
+
+			ui.Button("").
+				Key("win-close").
+				Label(locales.Close).
+				Tooltip(locales.Close).
+				Style(
+					winBtnBase,
+					s.Hover(s.Background(s.Hex("#C42B1C")), s.TextColor(s.Hex("#FFFFFF"))),
+					s.Pressed(s.Background(s.Hex("#A52316")), s.TextColor(s.Hex("#FFFFFF"))),
+				).
+				OnClick(a.closeWindow).
+				Children(func() { ui.Icon(icoWinClose).Style(stIcon12) })
 		})
 	})
 }

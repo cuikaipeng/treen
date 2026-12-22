@@ -127,4 +127,44 @@ func TestDetectGHTokenDetail(t *testing.T) {
 	if !errors.Is(err, ErrGHNotLoggedIn) {
 		t.Fatalf("DetectGHTokenDetail(logged out) err = %v, want ErrGHNotLoggedIn", err)
 	}
+
+	// 3. Fallback to plain `gh auth token` if --hostname flag is rejected.
+	if err := os.WriteFile(ghBin, []byte("#!/bin/sh\nif [ \"$3\" = \"--hostname\" ]; then echo 'unknown flag: --hostname' >&2; exit 1; fi\necho gho_legacy_token\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tok, err = DetectGHTokenDetail(context.Background())
+	if err != nil || tok != "gho_legacy_token" {
+		t.Fatalf("DetectGHTokenDetail(fallback) = (%q, %v), want (gho_legacy_token, nil)", tok, err)
+	}
+
+	// 4. Live GH_TOKEN env var works even when gh CLI reports signed out.
+	if err := os.WriteFile(ghBin, []byte("#!/bin/sh\necho 'no oauth token found' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_TOKEN", "ghp_from_env")
+	tok, err = DetectGHTokenDetail(context.Background())
+	if err != nil || tok != "ghp_from_env" {
+		t.Fatalf("DetectGHTokenDetail(env fallback) = (%q, %v), want (ghp_from_env, nil)", tok, err)
+	}
+}
+
+func TestWindowsProxyParsingAndBypass(t *testing.T) {
+	if got := parseWindowsProxyServer("127.0.0.1:7890", "https"); got != "http://127.0.0.1:7890" {
+		t.Fatalf("bare host:port = %q", got)
+	}
+	if got := parseWindowsProxyServer("http=127.0.0.1:7890;https=127.0.0.1:7891", "https"); got != "http://127.0.0.1:7891" {
+		t.Fatalf("per-scheme https = %q", got)
+	}
+	if got := parseWindowsProxyServer("socks=127.0.0.1:1080", "https"); got != "socks5://127.0.0.1:1080" {
+		t.Fatalf("socks = %q", got)
+	}
+	if !matchesProxyBypass("intranet", "<local>;*.corp.example") {
+		t.Fatalf("expected <local> to bypass bare hostname")
+	}
+	if !matchesProxyBypass("git.corp.example", "<local>;*.corp.example") {
+		t.Fatalf("expected wildcard suffix bypass")
+	}
+	if matchesProxyBypass("api.github.com", "<local>;*.corp.example;127.0.0.1;localhost") {
+		t.Fatalf("expected api.github.com not bypassed")
+	}
 }

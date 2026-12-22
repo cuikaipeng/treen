@@ -43,6 +43,10 @@ func (a *app) welcomeView() {
 					OnClick(a.toggleSidebar).
 					Children(func() { ui.Icon(icoSidebar).Style(stIcon15) })
 			})
+			ui.Spacer()
+			ui.Show(func() bool { return !a.pal().commandTitlebar }, func() {
+				a.windowControlsView(nil)
+			})
 		})
 
 		ui.Column().Style(stGrow, s.Width(s.Fill), stCenter, s.Padding(32)).Children(func() {

@@ -124,10 +124,10 @@ func (c *Client) CheckoutPR(ctx context.Context, dir, remote string, number int,
 		local = fmt.Sprintf("pr-%d", number)
 	}
 	refspec := fmt.Sprintf("pull/%d/head:%s", number, local)
-	if _, _, err := c.run(ctx, dir, "", "fetch", remote, refspec); err != nil {
+	if _, _, err := c.runNetwork(ctx, dir, true, "fetch", remote, refspec); err != nil {
 		// Fall back to a unique pr-<number> branch name if headRef collides with an existing local branch.
 		local = fmt.Sprintf("pr-%d", number)
-		if _, _, err2 := c.run(ctx, dir, "", "fetch", remote, fmt.Sprintf("+pull/%d/head:%s", number, local)); err2 != nil {
+		if _, _, err2 := c.runNetwork(ctx, dir, true, "fetch", remote, fmt.Sprintf("+pull/%d/head:%s", number, local)); err2 != nil {
 			return err
 		}
 	}
@@ -253,17 +253,27 @@ func (c *Client) UndoLastCommit(ctx context.Context, dir string) error {
 
 // Fetch fetches updates from remote (or --all when remote is empty) and prunes deleted refs.
 func (c *Client) Fetch(ctx context.Context, dir, remote string) error {
+	return c.fetch(ctx, dir, remote, true)
+}
+
+// FetchQuiet fetches updates non-interactively for background auto-fetch so
+// external credential managers never interrupt the user with browser popups.
+func (c *Client) FetchQuiet(ctx context.Context, dir, remote string) error {
+	return c.fetch(ctx, dir, remote, false)
+}
+
+func (c *Client) fetch(ctx context.Context, dir, remote string, interactive bool) error {
 	if remote == "" {
-		_, _, err := c.run(ctx, dir, "", "fetch", "--all", "--prune", "--tags")
+		_, _, err := c.runNetwork(ctx, dir, interactive, "fetch", "--all", "--prune", "--tags")
 		return err
 	}
-	_, _, err := c.run(ctx, dir, "", "fetch", "--prune", "--tags", remote)
+	_, _, err := c.runNetwork(ctx, dir, interactive, "fetch", "--prune", "--tags", remote)
 	return err
 }
 
 // Pull integrates changes from the upstream branch.
 func (c *Client) Pull(ctx context.Context, dir string) error {
-	_, _, err := c.run(ctx, dir, "", "pull")
+	_, _, err := c.runNetwork(ctx, dir, true, "pull")
 	return err
 }
 
@@ -273,10 +283,10 @@ func (c *Client) Push(ctx context.Context, dir, remote, branch string, setUpstre
 		remote = "origin"
 	}
 	if setUpstream && branch != "" {
-		_, _, err := c.run(ctx, dir, "", "push", "-u", remote, branch)
+		_, _, err := c.runNetwork(ctx, dir, true, "push", "-u", remote, branch)
 		return err
 	}
-	_, _, err := c.run(ctx, dir, "", "push")
+	_, _, err := c.runNetwork(ctx, dir, true, "push")
 	return err
 }
 

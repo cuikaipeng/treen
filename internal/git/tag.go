@@ -75,6 +75,6 @@ func (c *Client) PushTag(ctx context.Context, dir, remote, name string) error {
 	if remote == "" {
 		remote = "origin"
 	}
-	_, _, err := c.run(ctx, dir, "", "push", remote, "refs/tags/"+name)
+	_, _, err := c.runNetwork(ctx, dir, true, "push", remote, "refs/tags/"+name)
 	return err
 }

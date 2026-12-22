@@ -388,5 +388,8 @@
   "commitTypePerf": "Performance",
   "commitTypeBuild": "Build & dependencies",
   "commitTypeCI": "CI & workflows",
-  "commitTypeRevert": "Revert a commit"
+  "commitTypeRevert": "Revert a commit",
+  "windowMinimize": "Minimize",
+  "windowMaximize": "Maximize",
+  "windowRestore": "Restore"
 }
