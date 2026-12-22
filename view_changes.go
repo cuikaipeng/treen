@@ -700,9 +700,12 @@ func (a *app) commitComposerView() {
 					a.summaryInput = summaryInput
 					summaryInput.
 						Placeholder(locales.SummaryPlaceholder).
-						OnSubmit(a.commit).
 						OnChange(func() { a.commitHintIdx.Set(0) }).
 						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEnter && (k.Mods&mod) != 0 {
+								a.commit()
+								return true
+							}
 							cur := k.Text()
 							matches := a.activeCommitHintsFor(cur)
 							if len(matches) == 0 {

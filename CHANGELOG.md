@@ -3,6 +3,10 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.6
+
+- Prevent accidental commits when pressing `Enter` in the commit summary input (for example when confirming English text inside Chinese IME); committing from either the summary or description field now consistently uses `⌘↵` (macOS) / `Ctrl+↵` (Windows & Linux), matching the Commit button shortcut hint.
+
 ## 0.1.5
 
 - Reuse Treen's signed-in GitHub token automatically for `https://github.com` Git network operations (`fetch`, `pull`, `push`, `clone`, `checkout PR`, `push tag`) via a URL-scoped `GIT_CONFIG_COUNT` credential helper (with automatic fallback for multi-account/SSO repos), eliminating repeated Windows Git Credential Manager `127.0.0.1` browser OAuth hangs.

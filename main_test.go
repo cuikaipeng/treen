@@ -653,6 +653,18 @@ func TestCommitPrefixSuggestions(t *testing.T) {
 		t.Fatalf("after click hint, summary = %q, want %q", got, "fix: ")
 	}
 
+	// Plain Enter in summary must NOT commit (prevents accidental commits with IME Enter);
+	// Cmd/Ctrl+Enter commits as indicated on the commit button.
+	tt.Type("ime test")
+	tt.Advance(16 * time.Millisecond)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50 * time.Millisecond)
+	if a.commitSummary.Peek() != "fix: ime test" || len(a.status.Peek().Files) != 1 {
+		t.Fatalf("plain Enter unexpectedly committed: summary=%q files=%d", a.commitSummary.Peek(), len(a.status.Peek().Files))
+	}
+	tt.Key(primaryMod(), ui.KeyEnter)
+	waitUntil(t, tt, func() bool { return !a.busy.Peek() && len(a.status.Peek().Files) == 0 }, "Cmd/Ctrl+Enter committed")
+
 	checkSignalHygiene(t, tt)
 }
 
