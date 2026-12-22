@@ -43,40 +43,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
-          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
-          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+          - { id: macos, name: macOS, os: macos-15, platform: "darwin/arm64,darwin/amd64" }
+          - { id: windows-amd64, name: "Windows x64", os: ubuntu-latest, platform: "windows/amd64" }
+          - { id: windows-arm64, name: "Windows ARM64", os: ubuntu-latest, platform: "windows/arm64" }
+          - { id: linux-amd64, name: "Linux x64", os: ubuntu-latest, platform: "linux/amd64" }
+          - { id: linux-arm64, name: "Linux ARM64", os: ubuntu-latest, platform: "linux/arm64" }
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Install NSIS for Windows installers
-        if: matrix.name == 'Windows'
+        if: startsWith(matrix.id, 'windows-')
         run: sudo apt-get update && sudo apt-get install -y nsis
 
       - name: Build packages with MyGo
-        id: mygo_build
         env:
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           go tool mygo generate
-          EXTRA=""
-          UPLOADED="false"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]] && [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
-            if python3 -c 'import json,sys; sys.exit(0 if "updates" in json.load(open("mygo.json")) else 1)'; then
-              EXTRA="-upload"
-              UPLOADED="true"
-            fi
-          fi
-          go tool mygo build -platform "${{ matrix.platform }}" $EXTRA
-          echo "uploaded=${UPLOADED}" >> "$GITHUB_OUTPUT"
+          go tool mygo build -platform "${{ matrix.platform }}"
 
       - name: Package Linux AppImage (amd64)
-        if: matrix.name == 'Linux'
+        if: matrix.id == 'linux-amd64'
         run: |
           set -e
           VER="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
@@ -108,58 +101,22 @@ jobs:
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool "$APPDIR" "build/linux-amd64/treen-${VER}-linux-x86_64.AppImage"
           rm -rf "$APPDIR"
 
-      - name: Upload workflow artifacts
+      - name: Upload build outputs
         uses: actions/upload-artifact@v4
         with:
-          name: treen-${{ matrix.name }}
+          name: release-${{ matrix.id }}
           path: |
             build/*/*.dmg
-            build/*/*.exe
+            build/*/*setup*.exe
             build/*/*.deb
             build/*/*.rpm
             build/*/*.AppImage
             build/*/*.tar.gz
-            build/*/PKGBUILD
+            build/*/*.delta
+            build/*/update-*.json
             build/*/install.sh
             build/*/install.ps1
           if-no-files-found: ignore
-
-      - name: Upload assets to draft GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MYGO_UPLOADED: ${{ steps.mygo_build.outputs.uploaded }}
-        run: |
-          shopt -s nullglob
-          if [ "${MYGO_UPLOADED:-false}" = "true" ]; then
-            # mygo build -upload already uploaded installers, manifests, and install scripts.
-            candidates=(build/*/*.AppImage)
-          else
-            candidates=(
-              build/*/*.dmg
-              build/*/*setup*.exe
-              build/*/*.deb
-              build/*/*.rpm
-              build/*/*.AppImage
-              build/*/*.tar.gz
-              build/*/install.sh
-              build/*/install.ps1
-            )
-          fi
-          # Deduplicate by basename (e.g. shared install.sh across linux/amd64 and linux/arm64).
-          files=()
-          seen_names=""
-          for f in "${candidates[@]}"; do
-            base="$(basename "$f")"
-            case " $seen_names " in
-              *" $base "*) continue ;;
-            esac
-            seen_names="$seen_names $base"
-            files+=("$f")
-          done
-          if [ ${#files[@]} -gt 0 ]; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-          fi
 
   finalize-release:
     needs: [build]
@@ -168,9 +125,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rename platform installers, sync checksums, and update release notes
+      - name: Download all platform build outputs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-staging
+
+      - name: Upload renamed installers, checksums, manifests, and publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/finalize_release.py \
-            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$GITHUB_REF_NAME" \
+            --from-dir release-staging \
+            --publish

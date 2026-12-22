@@ -11,7 +11,8 @@
   },
   "updates": {
     "github": "cuikaipeng/treen",
-    "publicKey": "2Dr2fxY0p5gPwThH0QTr4FBAhpDRcv0QIsSlWFvvENo="
+    "publicKey": "2Dr2fxY0p5gPwThH0QTr4FBAhpDRcv0QIsSlWFvvENo=",
+    "deltas": 1
   },
   "macos": {
     "minimumSystemVersion": "13.0",
