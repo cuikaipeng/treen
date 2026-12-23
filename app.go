@@ -960,16 +960,17 @@ func (a *app) startWatcher(dir string) {
 			Debounce:  350 * time.Millisecond,
 			MaxDelay:  1200 * time.Millisecond,
 			Ignore: func(rel string, isDir bool) bool {
+				slash := filepath.ToSlash(rel)
 				if isDir {
 					switch filepath.Base(rel) {
 					case "node_modules", ".mygo", "dist", "target", ".next", ".venv", "__pycache__":
 						return true
 					}
-					if rel == ".git/objects" || rel == ".git/logs" || rel == ".git/hooks" {
+					if slash == ".git/objects" || slash == ".git/logs" || slash == ".git/hooks" {
 						return true
 					}
 				}
-				return strings.HasPrefix(rel, ".git/index.lock")
+				return strings.HasPrefix(slash, ".git/index.lock")
 			},
 		})
 		if err != nil {
@@ -1214,7 +1215,27 @@ func (a *app) onWindowActivated() {
 func (a *app) refreshAll() {
 	a.refreshStatus(true)
 	a.refreshHistory()
+	a.refreshCompareIfActive()
 	a.refreshAllSummaries()
+}
+
+func (a *app) setActiveTab(idx int) {
+	a.activeTab.Set(idx)
+	if idx == tabHistory && a.activePath.Peek() != "" {
+		a.refreshHistory()
+		a.refreshCompareIfActive()
+	}
+}
+
+func historyRelevantChanged(prev, next git.Status) bool {
+	return prev.HeadOID != next.HeadOID ||
+		prev.Branch != next.Branch ||
+		prev.Unborn != next.Unborn ||
+		prev.Detached != next.Detached ||
+		prev.Upstream != next.Upstream ||
+		prev.UpstreamGone != next.UpstreamGone ||
+		prev.Ahead != next.Ahead ||
+		prev.Behind != next.Behind
 }
 
 func (a *app) loadActiveRepo(includeHistory bool) {
@@ -1249,6 +1270,8 @@ func (a *app) refreshStatus(reloadSelectedDiff bool) {
 				a.statusLoaded.Set(true)
 				return
 			}
+			prev := a.status.Peek()
+			wasLoaded := a.statusLoaded.Peek()
 			a.status.Set(*st)
 			a.statusLoaded.Set(true)
 			if it := a.findRepo(dir); it != nil {
@@ -1265,6 +1288,14 @@ func (a *app) refreshStatus(reloadSelectedDiff bool) {
 			a.reconcileChecked(dir, st.Files)
 			a.reconcileSelectedStash(st.Stashes)
 			a.reconcileSelectedFile(st.Files, st.Unborn, reloadSelectedDiff)
+
+			commits := a.commits.Peek()
+			historyOutOfSync := !st.Unborn && st.HeadOID != "" && strings.TrimSpace(a.commitFilter.Peek()) == "" &&
+				(len(commits) == 0 || commits[0].Hash != st.HeadOID)
+			if wasLoaded && (historyRelevantChanged(prev, *st) || historyOutOfSync) {
+				a.refreshHistory()
+				a.refreshCompareIfActive()
+			}
 		})
 	}()
 }
@@ -1545,9 +1576,15 @@ func (a *app) commit() {
 			a.commitDesc.Set("")
 			a.commitAmend.Set(false)
 			a.undoInfo.Set(&undoCommitInfo{repoPath: dir, summary: summary, description: desc})
+			if a.compareBranch.Peek() == "" {
+				a.selectedCommit.Set("")
+				a.selectedCommits.Set(map[string]bool{})
+				a.commitAnchor = ""
+			}
 			a.toast(locales.Committed())
 			a.refreshStatus(true)
 			a.refreshHistory()
+			a.refreshCompareIfActive()
 		})
 	}()
 }
@@ -1578,6 +1615,7 @@ func (a *app) undoLastCommit() {
 			a.toast(locales.UndoneCommit())
 			a.refreshStatus(true)
 			a.refreshHistory()
+			a.refreshCompareIfActive()
 		})
 	}()
 }
@@ -1819,7 +1857,7 @@ func (a *app) refreshHistory() {
 	query := a.commitFilter.Peek()
 	gen := a.commitGen.Add(1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		list, err := a.git.Log(ctx, dir, 250, query)
 		a.post(func() {
@@ -1827,9 +1865,41 @@ func (a *app) refreshHistory() {
 				return
 			}
 			if err != nil {
+				if ctx.Err() == nil && !a.status.Peek().Missing {
+					a.errBanner.Set(err.Error())
+				}
 				return
 			}
+			prev := a.commits.Peek()
+			prevTop := ""
+			if len(prev) > 0 {
+				prevTop = prev[0].Hash
+			}
 			a.commits.Set(list)
+
+			if sel := a.selectedCommits.Peek(); len(sel) > 0 {
+				inList := make(map[string]bool, len(list))
+				for _, c := range list {
+					inList[c.Hash] = true
+				}
+				pruned := make(map[string]bool, len(sel))
+				changed := false
+				for h, v := range sel {
+					if v && inList[h] {
+						pruned[h] = true
+					} else {
+						changed = true
+					}
+				}
+				if changed {
+					a.selectedCommits.Set(pruned)
+				}
+			}
+
+			if a.compareBranch.Peek() != "" {
+				return
+			}
+
 			cur := a.selectedCommit.Peek()
 			found := false
 			for _, c := range list {
@@ -1838,8 +1908,15 @@ func (a *app) refreshHistory() {
 					break
 				}
 			}
-			if !found {
+			newTopArrived := prevTop != "" && cur == prevTop && len(list) > 0 && list[0].Hash != prevTop
+			if !found || newTopArrived {
 				if len(list) > 0 {
+					if newTopArrived {
+						if sel := a.selectedCommits.Peek(); len(sel) == 1 && sel[prevTop] {
+							a.selectedCommits.Set(map[string]bool{list[0].Hash: true})
+							a.commitAnchor = list[0].Hash
+						}
+					}
 					a.selectCommit(list[0].Hash)
 				} else {
 					a.selectedCommit.Set("")

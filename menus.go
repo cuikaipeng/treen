@@ -55,10 +55,10 @@ func (a *app) installMenu() {
 				}},
 				mygo.Separator(),
 				{Label: locales.ShowChanges(), Accelerator: "CmdOrCtrl+1", Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.activeTab.Set(tabChanges)
+					a.setActiveTab(tabChanges)
 				}},
 				{Label: locales.ShowHistory(), Accelerator: "CmdOrCtrl+2", Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.activeTab.Set(tabHistory)
+					a.setActiveTab(tabHistory)
 				}},
 				{Label: locales.ToggleDiffLayout(), Accelerator: "CmdOrCtrl+Shift+D", Click: func(*mygo.MenuItem, *mygo.Window) {
 					a.toggleDiffLayout()
@@ -119,7 +119,7 @@ func (a *app) installMenu() {
 				}},
 				{Label: locales.Compare(), Accelerator: "CmdOrCtrl+Shift+B", Click: func(*mygo.MenuItem, *mygo.Window) {
 					if a.activePath.Peek() != "" {
-						a.activeTab.Set(tabHistory)
+						a.setActiveTab(tabHistory)
 						a.comparePopOpen.Set(true)
 						a.refreshBranches()
 					}

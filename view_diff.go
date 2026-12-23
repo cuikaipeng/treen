@@ -1085,7 +1085,7 @@ func (a *app) compactFilesListView(filesSig *ui.Signal[[]git.ChangedFile], selSi
 				})
 				a.statusBadge(f.Status)
 			})
-		}).RowHeight(40).RowLabel(func(f git.ChangedFile) string { return f.Path }).Style(stGrow, s.Width(s.Fill))
+		}).RowHeight(40).RowLabel(func(f git.ChangedFile) string { return f.Path }).KeepOffset(true).Style(stGrow, s.Width(s.Fill))
 	})
 }
 

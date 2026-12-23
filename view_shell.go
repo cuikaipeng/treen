@@ -116,8 +116,8 @@ func (a *app) view() {
 	mod := primaryMod()
 	ui.Shortcut(mod, ui.KeyBackslash, a.toggleSidebar)
 	ui.Shortcut(mod, ui.KeyK, a.openCommandPalette)
-	ui.Shortcut(mod, ui.Key1, func() { a.activeTab.Set(tabChanges) })
-	ui.Shortcut(mod, ui.Key2, func() { a.activeTab.Set(tabHistory) })
+	ui.Shortcut(mod, ui.Key1, func() { a.setActiveTab(tabChanges) })
+	ui.Shortcut(mod, ui.Key2, func() { a.setActiveTab(tabHistory) })
 	ui.Shortcut(mod, ui.KeyB, a.openBranchPopover)
 	ui.Shortcut(mod, ui.KeyR, a.refreshAll)
 	ui.Shortcut(mod, ui.KeyComma, func() { a.settingsOpen.Set(true) })
@@ -1036,10 +1036,7 @@ func (a *app) topPillTab(idx int, label func() string, badge func() string) {
 			s.Pressed(s.Opacity(0.74)),
 		).
 		OnClick(func() {
-			a.activeTab.Set(idx)
-			if idx == tabHistory && len(a.commits.Peek()) == 0 {
-				a.refreshHistory()
-			}
+			a.setActiveTab(idx)
 		}).
 		Children(func() {
 			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoWrap(true))
@@ -1094,10 +1091,7 @@ func (a *app) underlineTopTabsView() {
 				s.Hover(s.TextColor(s.Palette.Text)),
 			).
 			OnClick(func() {
-				a.activeTab.Set(idx)
-				if idx == tabHistory && len(a.commits.Peek()) == 0 {
-					a.refreshHistory()
-				}
+				a.setActiveTab(idx)
 			}).
 			Children(func() {
 				ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoWrap(true))
@@ -1639,10 +1633,7 @@ func (a *app) tabButton(idx int, label func() string, badge func() string) {
 			s.Pressed(s.Opacity(0.74)),
 		).
 		OnClick(func() {
-			a.activeTab.Set(idx)
-			if idx == tabHistory && len(a.commits.Peek()) == 0 {
-				a.refreshHistory()
-			}
+			a.setActiveTab(idx)
 		}).
 		Children(func() {
 			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoWrap(true))

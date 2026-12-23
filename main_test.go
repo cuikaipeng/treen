@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -858,6 +859,178 @@ func TestWindowsCustomCaptionControls(t *testing.T) {
 	if r := tt.MaximizeButton(); r.W != 0 || r.H != 0 {
 		t.Fatalf("expected MaximizeButton hidden in fullscreen, got %+v", r)
 	}
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestHistoryUpdatesAfterExternalAndInternalCommits(t *testing.T) {
+	mygo.App.SetLocale("en")
+	ctx := context.Background()
+	repo := makeDemoRepo(t, "hist-sync")
+	g := git.New()
+
+	// Seed 20 commits so the History list overflows the viewport height (58px * 20 > 800px).
+	for i := 2; i <= 20; i++ {
+		p := filepath.Join(repo, "log.txt")
+		if err := os.WriteFile(p, []byte(fmt.Sprintf("step %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.CommitChanges(ctx, repo, fmt.Sprintf("Commit %02d", i), "", []git.ChangedFile{{Path: "log.txt"}}, true, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return a.statusLoaded.Peek() && len(a.commits.Peek()) == 20
+	}, "initial 20 commits loaded")
+
+	// Open History so the virtualized list mounts anchored at Commit 20 (top of viewport).
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return tt.HasText("Commit 20") }, "Commit 20 visible in History")
+	histList, ok := tt.Find("History")
+	if !ok {
+		t.Fatalf("expected History list element")
+	}
+
+	// 1) External commit while already on History: watcher/focus calls refreshStatus(false),
+	// which must detect the HEAD change, refresh History, advance selection to the new HEAD,
+	// AND keep the list at the top so the new commit is visible inside the viewport (not scrolled above).
+	if err := os.WriteFile(filepath.Join(repo, "log.txt"), []byte("step 21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CommitChanges(ctx, repo, "External commit 21", "", []git.ChangedFile{{Path: "log.txt"}}, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshStatus(false)
+	waitUntil(t, tt, func() bool {
+		cs := a.commits.Peek()
+		return len(cs) == 21 && cs[0].Subject == "External commit 21" && a.selectedCommit.Peek() == cs[0].Hash
+	}, "external commit 21 synced into History and selected")
+	tt.Advance(16 * time.Millisecond)
+	row21, ok := tt.Find("External commit 21")
+	if !ok {
+		t.Fatalf("expected External commit 21 rendered in History, texts=%q", tt.Texts())
+	}
+	if row21.Y < histList.Y-1 {
+		t.Fatalf("expected External commit 21 visible at top of History (listY=%.1f), got Y=%.1f", histList.Y, row21.Y)
+	}
+
+	// 2) Switch back to Changes, make another external commit, then click History directly
+	// without waiting for refreshStatus: clicking History must always refresh even when commits is non-empty.
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(repo, "log.txt"), []byte("step 22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CommitChanges(ctx, repo, "External commit 22", "", []git.ChangedFile{{Path: "log.txt"}}, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		cs := a.commits.Peek()
+		return len(cs) == 22 && cs[0].Subject == "External commit 22" && a.selectedCommit.Peek() == cs[0].Hash && tt.HasText("External commit 22")
+	}, "clicking History refreshed External commit 22")
+
+	// 3) Commit inside Treen while Compare mode is active on History: both Compare Ahead
+	// and normal History must reflect the newly created commit.
+	if err := g.CreateBranch(ctx, repo, "base-snapshot", "", false); err != nil {
+		t.Fatal(err)
+	}
+	a.startCompare("base-snapshot")
+	waitUntil(t, tt, func() bool { return a.compareBranch.Peek() == "base-snapshot" && !a.compareLoading.Peek() }, "compare started")
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "log.txt"), []byte("step 23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshStatus(false)
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 1 }, "log.txt change detected")
+	a.commitSummary.Set("Treen commit 23")
+	a.commit()
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && len(a.status.Peek().Files) == 0 && len(a.compareAhead.Peek()) == 1 && a.compareAhead.Peek()[0].Subject == "Treen commit 23"
+	}, "compare ahead refreshed with Treen commit 23")
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return tt.HasText("Treen commit 23") }, "Treen commit 23 visible in Compare History")
+	a.clearCompare()
+	waitUntil(t, tt, func() bool {
+		cs := a.commits.Peek()
+		return len(cs) == 23 && cs[0].Subject == "Treen commit 23" && tt.HasText("Treen commit 23")
+	}, "Treen commit 23 visible in normal History")
+
+	checkSignalHygiene(t, tt)
+}
+
+func TestUnbornRepoFirstCommitShowsInHistory(t *testing.T) {
+	mygo.App.SetLocale("en")
+	dir := filepath.Join(t.TempDir(), "unborn")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.name", "Ada Lovelace")
+	run("config", "user.email", "ada@example.com")
+	run("config", "commit.gpgsign", "false")
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(dir); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return a.statusLoaded.Peek() && a.status.Peek().Unborn }, "unborn repo loaded")
+
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return tt.HasText("No commits yet") }, "empty history shown")
+
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshStatus(false)
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 1 }, "hello.txt detected")
+	a.commitSummary.Set("First commit")
+	a.commit()
+	waitUntil(t, tt, func() bool {
+		return !a.busy.Peek() && !a.status.Peek().Unborn && len(a.commits.Peek()) == 1
+	}, "first commit completed")
+
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		cs := a.commits.Peek()
+		return len(cs) == 1 && cs[0].Subject == "First commit" && a.selectedCommit.Peek() == cs[0].Hash && tt.HasText("First commit")
+	}, "first commit shown and selected in History")
 
 	checkSignalHygiene(t, tt)
 }

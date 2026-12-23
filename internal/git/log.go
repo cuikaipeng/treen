@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -27,10 +28,23 @@ const logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
 
 // Log returns up to limit commits from HEAD, optionally filtered by query.
 func (c *Client) Log(ctx context.Context, dir string, limit int, query string) ([]Commit, error) {
+	if _, err := os.Stat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 200
 	}
-	args := []string{"log", "-n", strconv.Itoa(limit), "--format=" + logFormat}
+	args := []string{
+		"log",
+		"-n", strconv.Itoa(limit),
+		"--no-show-signature",
+		"--decorate=short",
+		"--encoding=UTF-8",
+		"--format=" + logFormat,
+	}
 	if q := strings.TrimSpace(query); q != "" {
 		args = append(args, "--regexp-ignore-case", "--fixed-strings", "--grep="+q)
 	}
@@ -43,7 +57,9 @@ func (c *Client) Log(ctx context.Context, dir string, limit int, query string) (
 		return nil, err
 	}
 
-	unpushed := c.UnpushedHashes(ctx, dir)
+	uCtx, uCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer uCancel()
+	unpushed := c.UnpushedHashes(uCtx, dir)
 	return parseLog(out, unpushed), nil
 }
 
@@ -84,7 +100,7 @@ func (c *Client) Compare(ctx context.Context, dir, baseRef string, limit int) (b
 		limit = 200
 	}
 	fetchRange := func(rng string) ([]Commit, error) {
-		out, _, err := c.run(ctx, dir, "", "log", "-n", strconv.Itoa(limit), "--format="+logFormat, rng)
+		out, _, err := c.run(ctx, dir, "", "log", "-n", strconv.Itoa(limit), "--no-show-signature", "--decorate=short", "--encoding=UTF-8", "--format="+logFormat, rng)
 		if err != nil {
 			return nil, err
 		}

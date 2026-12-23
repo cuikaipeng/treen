@@ -167,13 +167,17 @@ func (a *app) historyPaneView() {
 				})
 			},
 			func() {
-				ui.List(visible, func(c git.Commit) string { return c.Hash }, func(c git.Commit, r ui.ListRow) {
+				scroll := ui.NewScrollState()
+				list := ui.List(visible, func(c git.Commit) string { return c.Hash }, func(c git.Commit, r ui.ListRow) {
 					a.commitRowView(c, r)
 				}).
 					RowHeight(58).
 					RowLabel(func(c git.Commit) string { return c.Subject }).
+					KeepOffset(func() bool { return scroll.Y() <= 1 })
+				list.
 					Label(locales.History).
-					Style(stGrow, s.Width(s.Fill))
+					Style(stGrow, s.Width(s.Fill)).
+					TrackScroll(scroll)
 			},
 		)
 

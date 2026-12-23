@@ -626,9 +626,9 @@ func (a *app) runCommand(id string) {
 	case id == "cmd:refresh":
 		a.refreshAll()
 	case id == "cmd:changes":
-		a.activeTab.Set(tabChanges)
+		a.setActiveTab(tabChanges)
 	case id == "cmd:history":
-		a.activeTab.Set(tabHistory)
+		a.setActiveTab(tabHistory)
 	case id == "cmd:diff-layout":
 		a.toggleDiffLayout()
 	case id == "cmd:diff-wrap":
@@ -638,7 +638,7 @@ func (a *app) runCommand(id string) {
 	case id == "cmd:new-branch":
 		a.openNewBranchDialog("")
 	case id == "cmd:compare":
-		a.activeTab.Set(tabHistory)
+		a.setActiveTab(tabHistory)
 		a.comparePopOpen.Set(true)
 		a.refreshBranches()
 	case id == "cmd:new-tag":

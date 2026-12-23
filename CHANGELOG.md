@@ -3,6 +3,12 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.7
+
+- Fix newly committed changes failing to appear in the **History** tab: automatically refresh History (and active branch comparisons) whenever `HEAD`, branch, unborn status, or ahead/behind counts change during status refreshes (file watcher, window focus, or background auto-fetch), or whenever switching to **History** via tabs, keyboard shortcuts (`⌘2` / `Ctrl+2`), menus, or the Command Palette.
+- Keep the **History** (and **Changes**) virtualized list anchored at the top when scrolled to the top (`KeepOffset`), preventing newly prepended commits on repositories with long histories from being scrolled above the viewport; automatically advance commit selection to the new `HEAD`.
+- Harden `git log` invocations with `--no-show-signature`, `--decorate=short`, `--encoding=UTF-8`, and a bounded 3s timeout on unpushed commit detection, plus cross-platform path normalization in the `.git` file watcher ignore filter.
+
 ## 0.1.6
 
 - Prevent accidental commits when pressing `Enter` in the commit summary input (for example when confirming English text inside Chinese IME); committing from either the summary or description field now consistently uses `⌘↵` (macOS) / `Ctrl+↵` (Windows & Linux), matching the Commit button shortcut hint.

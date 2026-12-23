@@ -107,13 +107,17 @@ func (a *app) changesPaneView() {
 				})
 			},
 			func() {
-				ui.List(files, func(f git.ChangedFile) string { return f.Path }, func(f git.ChangedFile, r ui.ListRow) {
+				scroll := ui.NewScrollState()
+				list := ui.List(files, func(f git.ChangedFile) string { return f.Path }, func(f git.ChangedFile, r ui.ListRow) {
 					a.changedFileRow(f, r)
 				}).
 					RowHeight(36).
 					RowLabel(func(f git.ChangedFile) string { return f.Path }).
+					KeepOffset(func() bool { return scroll.Y() <= 1 })
+				list.
 					Label(locales.Changes).
-					Style(stGrow, s.Width(s.Fill))
+					Style(stGrow, s.Width(s.Fill)).
+					TrackScroll(scroll)
 			},
 		)
 
