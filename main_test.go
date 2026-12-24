@@ -1034,3 +1034,82 @@ func TestUnbornRepoFirstCommitShowsInHistory(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestSelectedWorkingDiffRefreshesOnExternalEdit(t *testing.T) {
+	mygo.App.SetLocale("en")
+	repo := makeDemoRepo(t, "live-diff")
+	readme := filepath.Join(repo, "README.md")
+	if err := os.WriteFile(readme, []byte("# live-diff\nv1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && d.Path == "README.md" && strings.Contains(d.NewText, "v1")
+	}, "initial README.md diff loaded")
+
+	keyV1 := a.workDiffKey.Peek()
+	if keyV1 == "" {
+		t.Fatalf("expected non-empty workDiffKey")
+	}
+
+	// 1) Touch a different file and return to Treen: status updates, but README.md's
+	// diff key stays stable (no spurious diff rebuild / scroll reset when unchanged).
+	if err := os.WriteFile(filepath.Join(repo, "other.txt"), []byte("unrelated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.onWindowActivated()
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 2 }, "other.txt detected")
+	// Pump a few frames so any background diff check completes.
+	for i := 0; i < 10; i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if got := a.workDiffKey.Peek(); got != keyV1 {
+		t.Fatalf("expected workDiffKey unchanged when selected file did not change: got %q, want %q", got, keyV1)
+	}
+
+	// 2) Edit the currently selected file externally and refocus Treen (onWindowActivated / watcher).
+	if err := os.WriteFile(readme, []byte("# live-diff\nv2\nextra line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.onWindowActivated()
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && strings.Contains(d.NewText, "extra line") && d.Additions == 2 && a.workDiffKey.Peek() != keyV1
+	}, "README.md diff refreshed after external edit and focus")
+
+	// 3) Edit again and click the already-selected file row.
+	if err := os.WriteFile(readme, []byte("# live-diff\nv3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("README.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && strings.Contains(d.NewText, "v3")
+	}, "clicking selected file refreshed diff to v3")
+
+	// 4) Switch to History, edit file externally, then switch back to Changes.
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	if err := os.WriteFile(readme, []byte("# live-diff\nv4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && strings.Contains(d.NewText, "v4")
+	}, "switching back to Changes refreshed diff to v4")
+
+	checkSignalHygiene(t, tt)
+}

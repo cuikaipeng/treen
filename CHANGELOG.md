@@ -3,6 +3,11 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.8
+
+- Live-refresh the currently selected file's working diff whenever the file watcher triggers, Treen regains focus, the user switches back to **Changes**, or the selected file is clicked again — without needing to switch repositories or manually refresh (`⌘R` / `Ctrl+R`).
+- Compare freshly loaded diffs against the current snapshot before rebuilding the diff viewer so unchanged files skip redundant re-renders and preserve scroll position and line selection with zero flicker.
+
 ## 0.1.7
 
 - Fix newly committed changes failing to appear in the **History** tab: automatically refresh History (and active branch comparisons) whenever `HEAD`, branch, unborn status, or ahead/behind counts change during status refreshes (file watcher, window focus, or background auto-fetch), or whenever switching to **History** via tabs, keyboard shortcuts (`⌘2` / `Ctrl+2`), menus, or the Command Palette.

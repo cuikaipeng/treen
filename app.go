@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1221,9 +1222,14 @@ func (a *app) refreshAll() {
 
 func (a *app) setActiveTab(idx int) {
 	a.activeTab.Set(idx)
-	if idx == tabHistory && a.activePath.Peek() != "" {
+	if a.activePath.Peek() == "" {
+		return
+	}
+	if idx == tabHistory {
 		a.refreshHistory()
 		a.refreshCompareIfActive()
+	} else if idx == tabChanges {
+		a.refreshStatus(false)
 	}
 }
 
@@ -1351,6 +1357,7 @@ func (a *app) reconcileSelectedFile(files []git.ChangedFile, unborn, forceReload
 		if len(files) > 0 {
 			chosen = &files[0]
 			a.selectedFile.Set(chosen.Path)
+			a.diffScope.Set(defaultScopeForFile(*chosen))
 			forceReload = true
 		} else {
 			a.selectedFile.Set("")
@@ -1358,17 +1365,19 @@ func (a *app) reconcileSelectedFile(files []git.ChangedFile, unborn, forceReload
 			a.workDiffKey.Set("")
 			a.workDiffState = nil
 			a.workDiffErr.Set("")
+			a.workImgOld.Set(nil)
+			a.workImgNew.Set(nil)
+			a.hasLineSelection.Set(false)
 			return
 		}
 	}
-	if forceReload || a.workDiff.Peek() == nil {
-		a.loadWorkingDiff(*chosen, unborn)
-	}
+	a.loadWorkingDiffMode(*chosen, unborn, forceReload || a.workDiff.Peek() == nil)
 }
 
 func (a *app) selectWorkingFile(f git.ChangedFile) {
 	a.selectedStash.Set("")
 	if a.selectedFile.Peek() == f.Path && a.workDiff.Peek() != nil {
+		a.loadWorkingDiffMode(f, a.status.Peek().Unborn, false)
 		return
 	}
 	a.selectedFile.Set(f.Path)
@@ -1376,7 +1385,34 @@ func (a *app) selectWorkingFile(f git.ChangedFile) {
 	a.loadWorkingDiff(f, a.status.Peek().Unborn)
 }
 
+func fileDiffsEqual(a, b *git.FileDiff) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Path == b.Path &&
+		a.OldPath == b.OldPath &&
+		a.Status == b.Status &&
+		a.Scope == b.Scope &&
+		a.OldText == b.OldText &&
+		a.NewText == b.NewText &&
+		a.Additions == b.Additions &&
+		a.Deletions == b.Deletions &&
+		a.Binary == b.Binary &&
+		a.Image == b.Image &&
+		a.TooLarge == b.TooLarge &&
+		a.Size == b.Size &&
+		a.OldSize == b.OldSize &&
+		a.NewSize == b.NewSize &&
+		a.Conflicts == b.Conflicts &&
+		bytes.Equal(a.OldBytes, b.OldBytes) &&
+		bytes.Equal(a.NewBytes, b.NewBytes)
+}
+
 func (a *app) loadWorkingDiff(f git.ChangedFile, unborn bool) {
+	a.loadWorkingDiffMode(f, unborn, true)
+}
+
+func (a *app) loadWorkingDiffMode(f git.ChangedFile, unborn, forceRebuild bool) {
 	dir := a.activePath.Peek()
 	if dir == "" {
 		return
@@ -1386,14 +1422,16 @@ func (a *app) loadWorkingDiff(f git.ChangedFile, unborn bool) {
 		a.diffScope.Set(scope)
 	}
 	gen := a.diffGen.Add(1)
-	a.workDiffLoading.Set(true)
-	a.workDiffErr.Set("")
+	if forceRebuild {
+		a.workDiffLoading.Set(true)
+		a.workDiffErr.Set("")
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		d, err := a.git.WorkingDiffScoped(ctx, dir, f, unborn, scope)
 		a.post(func() {
-			if gen != a.diffGen.Load() || a.activePath.Peek() != dir {
+			if gen != a.diffGen.Load() || a.activePath.Peek() != dir || a.selectedFile.Peek() != f.Path {
 				return
 			}
 			a.workDiffLoading.Set(false)
@@ -1403,6 +1441,10 @@ func (a *app) loadWorkingDiff(f git.ChangedFile, unborn bool) {
 				a.workDiffKey.Set("")
 				a.workImgOld.Set(nil)
 				a.workImgNew.Set(nil)
+				return
+			}
+			a.workDiffErr.Set("")
+			if !forceRebuild && fileDiffsEqual(a.workDiff.Peek(), d) {
 				return
 			}
 			a.workDiff.Set(d)
