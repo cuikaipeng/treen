@@ -251,12 +251,13 @@ type app struct {
 	ghRepoFilter   *ui.Signal[string]
 
 	// Dialogs
-	addDialogOpen  *ui.Signal[bool]
-	addDialogTab   *ui.Signal[int]
-	cloneSubTab    *ui.Signal[int] // 0 URL, 1 GitHub
-	cloneURL       *ui.Signal[string]
-	cloneDest      *ui.Signal[string]
-	cloneBusy      *ui.Signal[bool]
+	addDialogOpen     *ui.Signal[bool]
+	addDialogTab      *ui.Signal[int]
+	cloneSubTab       *ui.Signal[int] // 0 URL, 1 GitHub
+	cloneURL          *ui.Signal[string]
+	cloneDest         *ui.Signal[string]
+	cloneBusy         *ui.Signal[bool]
+	lastCloneRepoName string
 	localAddPath   *ui.Signal[string]
 	createName     *ui.Signal[string]
 	createParent   *ui.Signal[string]
@@ -2275,10 +2276,100 @@ func (a *app) mergeBranch(name string) {
 
 // --- Add / Clone / Create dialogs ---
 
+func (a *app) setCloneDir(dir string) {
+	dir = filepath.Clean(strings.TrimSpace(dir))
+	if dir == "" || dir == "." {
+		return
+	}
+	if a.cloneDir.Peek() == dir {
+		return
+	}
+	a.cloneDir.Set(dir)
+	a.saveState()
+}
+
+func (a *app) cloneBaseDir() string {
+	cur := strings.TrimSpace(a.cloneDest.Peek())
+	if cur == "" {
+		return a.cloneDir.Peek()
+	}
+	clean := filepath.Clean(cur)
+	if a.lastCloneRepoName != "" && filepath.Base(clean) == a.lastCloneRepoName {
+		parent := filepath.Dir(clean)
+		if parent != "" && parent != "." {
+			return parent
+		}
+	}
+	return clean
+}
+
+func (a *app) applyCloneRepoName(name string) {
+	name = strings.TrimSpace(name)
+	base := a.cloneBaseDir()
+	a.lastCloneRepoName = name
+	if base == "" {
+		return
+	}
+	if name == "" || filepath.Base(base) == name {
+		a.cloneDest.Set(base)
+		return
+	}
+	a.cloneDest.Set(filepath.Join(base, name))
+}
+
+func (a *app) selectGitHubCloneRepo(r github.Repository) {
+	a.cloneURL.Set(r.CloneURL)
+	name := strings.TrimSpace(r.Name)
+	if name == "" {
+		name = git.RepoNameFromURL(r.CloneURL)
+	}
+	a.applyCloneRepoName(name)
+}
+
+func (a *app) pickCloneBaseDir(p string) {
+	p = filepath.Clean(strings.TrimSpace(p))
+	if p == "" || p == "." {
+		return
+	}
+	name := git.RepoNameFromURL(a.cloneURL.Peek())
+	base := p
+	if name != "" && filepath.Base(p) == name {
+		if parent := filepath.Dir(p); parent != "" && parent != "." && parent != p {
+			base = parent
+		}
+		a.cloneDest.Set(p)
+	} else if name != "" {
+		a.cloneDest.Set(filepath.Join(p, name))
+	} else {
+		a.cloneDest.Set(p)
+	}
+	a.lastCloneRepoName = name
+	a.setCloneDir(base)
+}
+
+func (a *app) resolveBrowseStartDir(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		p = strings.TrimSpace(a.cloneDir.Peek())
+	}
+	for p != "" && p != "." {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+		p = parent
+	}
+	return ""
+}
+
 func (a *app) openAddDialog(tab int) {
 	a.addDialogTab.Set(tab)
 	a.addDialogErr.Set("")
 	a.cloneURL.Set("")
+	a.lastCloneRepoName = ""
 	a.cloneDest.Set(a.cloneDir.Peek())
 	a.localAddPath.Set("")
 	a.createName.Set("")
@@ -2293,13 +2384,14 @@ func (a *app) browseFolder(defaultPath string, onPick func(string)) {
 	if a.testMode {
 		return
 	}
+	startDir := a.resolveBrowseStartDir(defaultPath)
 	a.mu.Lock()
 	win := a.win
 	a.mu.Unlock()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:            win,
-			DefaultPath:       defaultPath,
+			DefaultPath:       startDir,
 			Directory:         true,
 			CreateDirectories: true,
 		})
@@ -2324,10 +2416,11 @@ func (a *app) submitClone() {
 	if rawURL == "" || dest == "" || a.cloneBusy.Peek() {
 		return
 	}
+	dest = filepath.Clean(dest)
 	// If dest equals the base clone directory and exists, append the repo folder name.
 	if info, err := os.Stat(dest); err == nil && info.IsDir() {
 		if name := git.RepoNameFromURL(rawURL); name != "" {
-			if entries, _ := os.ReadDir(dest); len(entries) > 0 || dest == a.cloneDir.Peek() {
+			if entries, _ := os.ReadDir(dest); len(entries) > 0 || dest == filepath.Clean(a.cloneDir.Peek()) {
 				dest = filepath.Join(dest, name)
 			}
 		}
@@ -2344,6 +2437,9 @@ func (a *app) submitClone() {
 				a.addDialogErr.Set(err.Error())
 				return
 			}
+			if parent := filepath.Dir(dest); parent != "" && parent != "." && parent != dest {
+				a.setCloneDir(parent)
+			}
 			a.addDialogOpen.Set(false)
 			_ = a.addRepoPath(dest)
 			a.toast(locales.Cloned(filepath.Base(dest)))
@@ -2358,6 +2454,7 @@ func (a *app) submitCreateRepo() {
 	if name == "" || parent == "" || a.cloneBusy.Peek() {
 		return
 	}
+	parent = filepath.Clean(parent)
 	target := filepath.Join(parent, name)
 	a.cloneBusy.Set(true)
 	a.addDialogErr.Set("")
@@ -2371,6 +2468,7 @@ func (a *app) submitCreateRepo() {
 				a.addDialogErr.Set(err.Error())
 				return
 			}
+			a.setCloneDir(parent)
 			a.addDialogOpen.Set(false)
 			_ = a.addRepoPath(target)
 			a.toast(locales.RepoCreated(name))

@@ -1113,3 +1113,104 @@ func TestSelectedWorkingDiffRefreshesOnExternalEdit(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestCloneDialogPreservesAndRemembersLocalPath(t *testing.T) {
+	mygo.App.SetLocale("en")
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	customDir := filepath.Join(t.TempDir(), "work-projects")
+	customDir2 := filepath.Join(t.TempDir(), "oss-projects")
+	manualDir := filepath.Join(t.TempDir(), "manual-dir")
+	for _, d := range []string{customDir, customDir2, manualDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := newApp(statePath, true)
+	a.ghUser.Set(&github.User{Login: "octocat"})
+	a.ghRepos.Set([]github.Repository{
+		{ID: 1, Name: "alpha", FullName: "octocat/alpha", CloneURL: "https://github.com/octocat/alpha.git"},
+		{ID: 2, Name: "beta", FullName: "octocat/beta", CloneURL: "https://github.com/octocat/beta.git"},
+	})
+	a.cloneSubTab.Set(1) // GitHub tab
+	tt := ui.NewTester(a.view, 1280, 800)
+
+	a.openAddDialog(addTabClone)
+	tt.Advance(16 * time.Millisecond)
+
+	// 1) Pick a custom local folder BEFORE selecting a GitHub repo.
+	a.pickCloneBaseDir(customDir)
+	tt.Advance(16 * time.Millisecond)
+	if got := a.cloneDest.Peek(); got != customDir {
+		t.Fatalf("after picking base dir before repo: cloneDest = %q, want %q", got, customDir)
+	}
+	if got := a.cloneDir.Peek(); got != customDir {
+		t.Fatalf("cloneDir not updated: got %q, want %q", got, customDir)
+	}
+
+	// 2) Click GitHub repo "alpha": must append to customDir instead of reverting to default clone dir.
+	if err := tt.Click("octocat/alpha"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	wantAlpha := filepath.Join(customDir, "alpha")
+	if got := a.cloneDest.Peek(); got != wantAlpha {
+		t.Fatalf("after picking octocat/alpha: cloneDest = %q, want %q", got, wantAlpha)
+	}
+
+	// 3) Switch to another GitHub repo "beta": replaces repo suffix cleanly under customDir.
+	if err := tt.Click("octocat/beta"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	wantBeta := filepath.Join(customDir, "beta")
+	if got := a.cloneDest.Peek(); got != wantBeta {
+		t.Fatalf("after switching to octocat/beta: cloneDest = %q, want %q", got, wantBeta)
+	}
+
+	// 4) Pick a new base dir AFTER a repo is selected: updates both cloneDest and remembered cloneDir.
+	a.pickCloneBaseDir(customDir2)
+	tt.Advance(16 * time.Millisecond)
+	wantBeta2 := filepath.Join(customDir2, "beta")
+	if got := a.cloneDest.Peek(); got != wantBeta2 {
+		t.Fatalf("after picking customDir2 with beta selected: cloneDest = %q, want %q", got, wantBeta2)
+	}
+	if got := a.cloneDir.Peek(); got != customDir2 {
+		t.Fatalf("after picking customDir2: cloneDir = %q, want %q", got, customDir2)
+	}
+	// Browse start dir for non-existent customDir2/beta walks up to existing customDir2.
+	if got := a.resolveBrowseStartDir(wantBeta2); got != customDir2 {
+		t.Fatalf("resolveBrowseStartDir(%q) = %q, want %q", wantBeta2, got, customDir2)
+	}
+
+	// 5) Picking a folder already named "beta" does not double-nest beta/beta.
+	a.pickCloneBaseDir(wantBeta2)
+	if got := a.cloneDest.Peek(); got != wantBeta2 {
+		t.Fatalf("double-nested path: got %q, want %q", got, wantBeta2)
+	}
+	if got := a.cloneDir.Peek(); got != customDir2 {
+		t.Fatalf("expected parent dir remembered as cloneDir: got %q, want %q", got, customDir2)
+	}
+
+	// 6) Manually typing a path in cloneDest is also respected when clicking a GitHub repo.
+	a.cloneDest.Set(manualDir)
+	if err := tt.Click("octocat/alpha"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	if got, want := a.cloneDest.Peek(), filepath.Join(manualDir, "alpha"); got != want {
+		t.Fatalf("after manual path + clicking alpha: cloneDest = %q, want %q", got, want)
+	}
+
+	// 7) Persisted remembered path survives app restart and is used on next openAddDialog.
+	a2 := newApp(statePath, true)
+	a2.openAddDialog(addTabClone)
+	if got := a2.cloneDest.Peek(); got != customDir2 {
+		t.Fatalf("after restart: cloneDest = %q, want remembered %q", got, customDir2)
+	}
+	if got := a2.createParent.Peek(); got != customDir2 {
+		t.Fatalf("after restart: createParent = %q, want remembered %q", got, customDir2)
+	}
+
+	checkSignalHygiene(t, tt)
+}

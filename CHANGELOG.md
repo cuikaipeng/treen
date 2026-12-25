@@ -3,6 +3,11 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.9
+
+- Preserve the user's chosen or typed local path in the **Add Repository → Clone** dialog when selecting a GitHub repository or entering a URL (replacing only the trailing repository folder name when switching repositories, instead of resetting back to the default clone directory).
+- Remember and persist the last chosen clone / create parent directory across dialog sessions and app restarts, and automatically open the OS folder picker at the nearest existing parent directory when the target repository folder has not been created yet.
+
 ## 0.1.8
 
 - Live-refresh the currently selected file's working diff whenever the file watcher triggers, Treen regains focus, the user switches back to **Changes**, or the selected file is clicked again — without needing to switch repositories or manually refresh (`⌘R` / `Ctrl+R`).

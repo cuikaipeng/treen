@@ -2,7 +2,6 @@ package main
 
 import (
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -177,10 +176,7 @@ func (a *app) cloneTabBody() {
 					ui.TextInput(a.cloneURL).
 						Placeholder(locales.RepoURLPlaceholder).
 						OnChange(func() {
-							base := a.cloneDir.Peek()
-							if name := git.RepoNameFromURL(a.cloneURL.Peek()); name != "" && base != "" {
-								a.cloneDest.Set(filepath.Join(base, name))
-							}
+							a.applyCloneRepoName(git.RepoNameFromURL(a.cloneURL.Peek()))
 						}).
 						Label(locales.RepoURL).
 						Style(s.Width(s.Fill), s.Height(32), s.FontSize(12.5))
@@ -264,10 +260,7 @@ func (a *app) cloneTabBody() {
 											}),
 											s.Hover(s.Background(rowHoverColor)),
 										).OnClick(func() {
-											a.cloneURL.Set(r.CloneURL)
-											if base := a.cloneDir.Peek(); base != "" {
-												a.cloneDest.Set(filepath.Join(base, r.Name))
-											}
+											a.selectGitHubCloneRepo(r)
 										}).Children(func() {
 											if r.Private {
 												ui.Icon(icoLock).Style(stIcon12, s.TextColor(s.Palette.TextMuted), s.Shrink(0))
@@ -288,13 +281,7 @@ func (a *app) cloneTabBody() {
 			},
 		)
 
-		a.pathPickerField(locales.LocalPath, a.cloneDest, func(p string) {
-			if name := git.RepoNameFromURL(a.cloneURL.Peek()); name != "" {
-				a.cloneDest.Set(filepath.Join(p, name))
-			} else {
-				a.cloneDest.Set(p)
-			}
-		})
+		a.pathPickerField(locales.LocalPath, a.cloneDest, a.pickCloneBaseDir)
 
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(4, 0, 0, 0)).Children(func() {
 			ui.Button("").Style(stOutlineBtn).OnClick(func() { a.addDialogOpen.Set(false) }).Children(func() { ui.Text(locales.Cancel) })
@@ -347,6 +334,7 @@ func (a *app) createRepoTabBody() {
 		})
 		a.pathPickerField(locales.ParentFolder, a.createParent, func(p string) {
 			a.createParent.Set(p)
+			a.setCloneDir(p)
 		})
 		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 			a.miniCheck(func() int {
@@ -973,10 +961,7 @@ func (a *app) settingsIntegrationsTab() {
 					Style(s.Width(s.Fill), s.Height(31), s.FontSize(12.5))
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Padding(12, 14)).Children(func() {
-				a.pathPickerField(locales.DefaultCloneDir, a.cloneDir, func(p string) {
-					a.cloneDir.Set(p)
-					a.saveState()
-				})
+				a.pathPickerField(locales.DefaultCloneDir, a.cloneDir, a.setCloneDir)
 			})
 		})
 	})
