@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -21,6 +22,10 @@ func currentAppVersion() string {
 }
 
 func main() {
+	if os.Getenv("GOGC") == "" {
+		// Keep resident Go heap compact for a long-running desktop app.
+		debug.SetGCPercent(50)
+	}
 	ensureDesktopPATH()
 	mygo.App.SetName("Treen")
 	mygo.Use(updater.Plugin)
@@ -96,6 +101,9 @@ func main() {
 		a.syncWindowMaterial()
 		win.OnFocus(a.onWindowActivated)
 		win.OnRestore(a.onWindowActivated)
+		win.OnShow(a.onWindowShown)
+		win.OnMinimize(a.onWindowHidden)
+		win.OnHide(a.onWindowHidden)
 
 		for _, arg := range initialArgs {
 			if info, err := os.Stat(arg); err == nil && info.IsDir() {
@@ -129,6 +137,10 @@ func main() {
 		a.stopAutoFetch()
 		a.cancelDeviceFlow()
 		a.saveState()
+	})
+
+	mygo.App.OnMemoryWarning(func() {
+		a.post(func() { a.trimIdleMemory(true) })
 	})
 
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {

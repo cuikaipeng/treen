@@ -448,8 +448,12 @@ func (a *app) rebuildStashDiffKey() {
 	if d.Image {
 		a.stashDiffState = nil
 		a.stashDiffKey.Set("")
-		a.stashImgOld.Set(decodeDiffImage(d.OldBytes))
-		a.stashImgNew.Set(decodeDiffImage(d.NewBytes))
+		if len(d.OldBytes) > 0 || len(d.NewBytes) > 0 {
+			a.stashImgOld.Set(decodeDiffImage(d.OldBytes))
+			a.stashImgNew.Set(decodeDiffImage(d.NewBytes))
+			d.OldBytes = nil
+			d.NewBytes = nil
+		}
 		return
 	}
 	a.stashImgOld.Set(nil)

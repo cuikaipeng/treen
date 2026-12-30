@@ -3,6 +3,12 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.10
+
+- **Smaller installers and app footprint**: remove the redundant bundled `Contents/Resources/icon.png` by moving the source icon to `icon/icon.png` and optimizing both the cross-platform PNG and compiled macOS Liquid Glass `Assets.car` (shrinking the macOS Apple Silicon `.dmg` from 12.8 MB to 10.2 MB and installed `Treen.app` from 28.9 MB to 26.6 MB with identical visual quality).
+- **Lower steady-state & background memory usage**: tune default `GOGC` to `50` (unless `GOGC` is explicitly set), release raw image diff bytes (`OldBytes`/`NewBytes`, up to 20 MB) immediately after GPU decoding while comparing edits via SHA-256 hashes, lazily load commit diffs only when viewing **History**, release off-screen tab diff/editor state when switching tabs, and trim transient GitHub/PR/off-screen caches + return freed Go heap pages (`debug.FreeOSMemory`) on window minimize/hide and OS memory warnings.
+- **Zero-wakeup background idle & faster file watching**: defer file-watcher Git refreshes while minimized or hidden and flush once when returning to Treen, expand ignored build/cache directories (`.nuxt`, `.turbo`, `.cache`, `.parcel-cache`, `.vite`, `venv`, `.pytest_cache`, `.mypy_cache`, `.gradle`, `Pods`, `DerivedData`, `coverage`, `.git/fsmonitor--daemon`), and fast-path skip redundant working diff reloads when the selected file and `.git/index` timestamps/sizes are unchanged.
+
 ## 0.1.9
 
 - Preserve the user's chosen or typed local path in the **Add Repository → Clone** dialog when selecting a GitHub repository or entering a URL (replacing only the trailing repository folder name when switching repositories, instead of resetting back to the default clone directory).

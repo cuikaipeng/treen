@@ -1214,3 +1214,114 @@ func TestCloneDialogPreservesAndRemembersLocalPath(t *testing.T) {
 
 	checkSignalHygiene(t, tt)
 }
+
+func TestResourceOptimizationAndIdleTrim(t *testing.T) {
+	mygo.App.SetLocale("en")
+	ctx := context.Background()
+	repo := makeDemoRepo(t, "res-opt")
+	imgPath := filepath.Join(repo, "pic.png")
+	if err := os.WriteFile(imgPath, makePNG(color.RGBA{200, 50, 40, 255}, 24, 24), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := git.New()
+	if err := g.CommitChanges(ctx, repo, "Add pic", "", []git.ChangedFile{{Path: "pic.png"}}, true, false, false); err != nil {
+		t.Fatal(err)
+	}
+	// Modify pic.png and README.md so we have both an image diff and a text diff.
+	if err := os.WriteFile(imgPath, makePNG(color.RGBA{40, 180, 90, 255}, 24, 24), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readme := filepath.Join(repo, "README.md")
+	if err := os.WriteFile(readme, []byte("# res-opt\nchanged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newApp(filepath.Join(t.TempDir(), "state.json"), true)
+	tt := ui.NewTester(a.view, 1280, 800)
+	if err := a.addRepoPath(repo); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool { return len(a.status.Peek().Files) == 2 && a.workDiff.Peek() != nil }, "changes loaded")
+
+	// 1) Selecting an image decodes it into workImgOld/workImgNew and frees raw OldBytes/NewBytes.
+	if err := tt.Click("pic.png"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && d.Path == "pic.png" && d.Image && a.workImgOld.Peek() != nil && a.workImgNew.Peek() != nil
+	}, "image diff decoded")
+	imgDiff := a.workDiff.Peek()
+	if len(imgDiff.OldBytes) != 0 || len(imgDiff.NewBytes) != 0 {
+		t.Fatalf("expected raw image bytes released after decode, got old=%d new=%d", len(imgDiff.OldBytes), len(imgDiff.NewBytes))
+	}
+	if imgDiff.OldHash == ([32]byte{}) || imgDiff.NewHash == ([32]byte{}) || imgDiff.OldHash == imgDiff.NewHash {
+		t.Fatalf("expected distinct non-zero SHA-256 hashes retained for image diff")
+	}
+	// Toggling diff layout must preserve already-decoded image previews.
+	a.setDiffLayout("split")
+	tt.Advance(16 * time.Millisecond)
+	if a.workImgOld.Peek() == nil || a.workImgNew.Peek() == nil {
+		t.Fatalf("expected decoded image previews preserved across diff layout change")
+	}
+
+	// 2) Switching to History releases working diff caches and loads commit diff on demand;
+	// switching back to Changes releases history diff caches and reloads working diff.
+	if err := tt.Click("History"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return a.workDiff.Peek() == nil && a.workImgNew.Peek() == nil && len(a.commitFiles.Peek()) > 0
+	}, "history tab released working diff and loaded commit files")
+
+	if err := tt.Click("Changes"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		return a.histDiff.Peek() == nil && len(a.commitFiles.Peek()) == 0 && a.workDiff.Peek() != nil
+	}, "changes tab released history diff and reloaded working diff")
+
+	// 3) Fast-path stat skip avoids re-running WorkingDiffScoped when file + index are >2s old and unchanged.
+	if err := tt.Click("README.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, func() bool {
+		d := a.workDiff.Peek()
+		return d != nil && d.Path == "README.md"
+	}, "README.md diff loaded")
+	past := time.Now().Add(-5 * time.Second)
+	_ = os.Chtimes(readme, past, past)
+	_ = os.Chtimes(filepath.Join(repo, ".git", "index"), past, past)
+	// First refresh records the >2s stamp; second refresh hits the fast-path without incrementing diffGen.
+	a.refreshStatus(false)
+	waitUntil(t, tt, func() bool { return a.lastWorkDiffStamp.path == "README.md" && a.lastWorkDiffStamp.fileModNano == past.UnixNano() }, "stamp recorded")
+	genBefore := a.diffGen.Load()
+	f, ok := a.currentWorkingFilePeek()
+	if !ok {
+		t.Fatalf("expected README.md selected")
+	}
+	a.loadWorkingDiffMode(f, false, false)
+	if got := a.diffGen.Load(); got != genBefore {
+		t.Fatalf("expected stat fast-path to skip WorkingDiffScoped: diffGen %d -> %d", genBefore, got)
+	}
+
+	// 4) Window hidden trims transient caches (ghRepos, prs) and sets windowHidden; showing restores cleanly.
+	a.ghRepos.Set([]github.Repository{{ID: 1, Name: "demo", FullName: "u/demo"}})
+	a.prs.Set([]github.PullRequest{{Number: 1, Title: "Test PR"}})
+	a.onWindowHidden()
+	tt.Advance(16 * time.Millisecond)
+	if !a.windowHidden.Load() {
+		t.Fatalf("expected windowHidden true after onWindowHidden")
+	}
+	if len(a.ghRepos.Peek()) != 0 || len(a.prs.Peek()) != 0 {
+		t.Fatalf("expected transient GitHub caches trimmed when hidden: ghRepos=%d prs=%d", len(a.ghRepos.Peek()), len(a.prs.Peek()))
+	}
+	a.dirtyWhileHidden.Store(true)
+	a.onWindowShown()
+	tt.Advance(16 * time.Millisecond)
+	if a.windowHidden.Load() || a.dirtyWhileHidden.Load() {
+		t.Fatalf("expected windowHidden and dirtyWhileHidden cleared after onWindowShown")
+	}
+
+	checkSignalHygiene(t, tt)
+}

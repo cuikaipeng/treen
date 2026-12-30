@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./resources/icon.png" alt="Treen 图标" width="96" height="96" />
+<img src="./icon/icon.png" alt="Treen 图标" width="96" height="96" />
 
 # Treen
 
@@ -169,8 +169,7 @@ Treen 已在 **设置 → 应用更新** 中集成 `mygo/plugins/updater` 自动
 │   ├── github/             # GitHub REST API、OAuth Device Flow 与 gh CLI 集成
 │   └── store/              # 仓库列表与用户偏好持久化存储
 ├── locales/                # 英文与简体中文多语言文案
-├── resources/              # 跨平台应用图标（PNG）
-└── icon/                   # 已编译的 macOS 液态玻璃图标资源目录（Assets.car）
+└── icon/                   # 跨平台应用图标（PNG）与 macOS 液态玻璃资源目录（Assets.car）
 ```
 
 ## 致谢

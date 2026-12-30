@@ -1,12 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
@@ -85,6 +86,23 @@ type decodedImage struct {
 	valid  bool
 }
 
+type workDiffStamp struct {
+	dir          string
+	headOID      string
+	unborn       bool
+	path         string
+	oldPath      string
+	status       git.FileStatus
+	indexCode    byte
+	workTreeCode byte
+	scope        git.DiffScope
+	fileExists   bool
+	fileSize     int64
+	fileModNano  int64
+	indexSize    int64
+	indexModNano int64
+}
+
 type app struct {
 	git       *git.Client
 	statePath string
@@ -104,6 +122,11 @@ type app struct {
 	lastSummariesAt   time.Time
 	ghAutoInFlight    bool
 	lastGHAutoAt      time.Time
+	lastGCTrimAt      time.Time
+	lastWorkDiffStamp workDiffStamp
+
+	windowHidden     atomic.Bool
+	dirtyWhileHidden atomic.Bool
 
 	statusGen atomic.Uint64
 	diffGen   atomic.Uint64
@@ -857,8 +880,13 @@ func (a *app) rebuildWorkDiffKey() {
 	if d.Image {
 		a.workDiffState = nil
 		a.workDiffKey.Set("")
-		a.workImgOld.Set(decodeDiffImage(d.OldBytes))
-		a.workImgNew.Set(decodeDiffImage(d.NewBytes))
+		if len(d.OldBytes) > 0 || len(d.NewBytes) > 0 {
+			a.workImgOld.Set(decodeDiffImage(d.OldBytes))
+			a.workImgNew.Set(decodeDiffImage(d.NewBytes))
+			// Release raw image bytes after GPU decode; SHA-256 hashes remain for equality checks.
+			d.OldBytes = nil
+			d.NewBytes = nil
+		}
 		return
 	}
 	a.workImgOld.Set(nil)
@@ -881,8 +909,12 @@ func (a *app) rebuildHistDiffKey() {
 	if d.Image {
 		a.histDiffState = nil
 		a.histDiffKey.Set("")
-		a.histImgOld.Set(decodeDiffImage(d.OldBytes))
-		a.histImgNew.Set(decodeDiffImage(d.NewBytes))
+		if len(d.OldBytes) > 0 || len(d.NewBytes) > 0 {
+			a.histImgOld.Set(decodeDiffImage(d.OldBytes))
+			a.histImgNew.Set(decodeDiffImage(d.NewBytes))
+			d.OldBytes = nil
+			d.NewBytes = nil
+		}
 		return
 	}
 	a.histImgOld.Set(nil)
@@ -965,10 +997,12 @@ func (a *app) startWatcher(dir string) {
 				slash := filepath.ToSlash(rel)
 				if isDir {
 					switch filepath.Base(rel) {
-					case "node_modules", ".mygo", "dist", "target", ".next", ".venv", "__pycache__":
+					case "node_modules", ".mygo", "dist", "target", ".next", ".nuxt", ".turbo",
+						".cache", ".parcel-cache", ".vite", ".venv", "venv", "__pycache__",
+						".pytest_cache", ".mypy_cache", ".gradle", "Pods", "DerivedData", "coverage":
 						return true
 					}
-					if slash == ".git/objects" || slash == ".git/logs" || slash == ".git/hooks" {
+					if slash == ".git/objects" || slash == ".git/logs" || slash == ".git/hooks" || slash == ".git/fsmonitor--daemon" {
 						return true
 					}
 				}
@@ -984,8 +1018,15 @@ func (a *app) startWatcher(dir string) {
 			if err != nil {
 				return
 			}
+			// Defer background git refreshes while minimized/hidden so idle background
+			// operation uses zero CPU, disk I/O, and subprocess spawns; onWindowActivated
+			// flushes the dirty state once when the user brings Treen back.
+			if a.windowHidden.Load() {
+				a.dirtyWhileHidden.Store(true)
+				continue
+			}
 			a.post(func() {
-				if a.activePath.Peek() == dir && !a.busy.Peek() {
+				if a.activePath.Peek() == dir && !a.busy.Peek() && !a.windowHidden.Load() {
 					a.refreshStatus(false)
 				}
 			})
@@ -1034,14 +1075,7 @@ func (a *app) selectRepo(path string) {
 	a.commitFilter.Set("")
 	a.selectedFile.Set("")
 	a.selectedCommit.Set("")
-	a.selectedHFile.Set("")
-	a.workDiff.Set(nil)
-	a.workDiffKey.Set("")
-	a.workDiffState = nil
-	a.workDiffErr.Set("")
-	a.workImgOld.Set(nil)
-	a.workImgNew.Set(nil)
-	a.hasLineSelection.Set(false)
+	a.releaseWorkingDiff()
 	a.diffScope.Set(git.ScopeUnstaged)
 	a.selectedStash.Set("")
 	a.stashExpanded.Set(false)
@@ -1052,12 +1086,7 @@ func (a *app) selectRepo(path string) {
 	a.stashDiffState = nil
 	a.stashImgOld.Set(nil)
 	a.stashImgNew.Set(nil)
-	a.histDiff.Set(nil)
-	a.histDiffKey.Set("")
-	a.histDiffState = nil
-	a.histDiffErr.Set("")
-	a.histImgOld.Set(nil)
-	a.histImgNew.Set(nil)
+	a.releaseHistoryDiff()
 	a.selectedCommits.Set(map[string]bool{})
 	a.commitAnchor = ""
 	a.compareBranch.Set("")
@@ -1205,11 +1234,99 @@ func (a *app) refreshAllSummariesForce(force bool) {
 // sidebar dirty/ahead/behind badges for all inactive repositories when the
 // user restores or focuses the window.
 func (a *app) onWindowActivated() {
+	a.windowHidden.Store(false)
+	a.dirtyWhileHidden.Store(false)
 	if a.activePath.Peek() != "" {
 		a.refreshStatus(false)
+		if a.activeTab.Peek() == tabHistory {
+			if cur := a.selectedCommit.Peek(); cur != "" && a.histDiff.Peek() == nil && a.histImgOld.Peek() == nil && a.histImgNew.Peek() == nil {
+				a.selectCommit(cur)
+			}
+		}
 	}
 	a.refreshAllSummariesForce(false)
 	a.autoDetectGitHubCLI()
+}
+
+func (a *app) onWindowShown() {
+	wasHidden := a.windowHidden.Swap(false)
+	dirty := a.dirtyWhileHidden.Swap(false)
+	if wasHidden || dirty {
+		a.onWindowActivated()
+	}
+}
+
+func (a *app) onWindowHidden() {
+	a.windowHidden.Store(true)
+	a.post(func() { a.trimIdleMemory(false) })
+}
+
+func (a *app) releaseWorkingDiff() {
+	a.diffGen.Add(1)
+	a.workDiff.Set(nil)
+	a.workDiffKey.Set("")
+	a.workDiffState = nil
+	a.workDiffErr.Set("")
+	a.workImgOld.Set(nil)
+	a.workImgNew.Set(nil)
+	a.hasLineSelection.Set(false)
+	a.selectedLineRange.Set(editor.DiffLineRange{})
+	a.lastWorkDiffStamp = workDiffStamp{}
+}
+
+func (a *app) releaseHistoryDiff() {
+	a.hdiffGen.Add(1)
+	a.commitFiles.Set(nil)
+	a.selectedHFile.Set("")
+	a.histDiff.Set(nil)
+	a.histDiffKey.Set("")
+	a.histDiffState = nil
+	a.histDiffErr.Set("")
+	a.histImgOld.Set(nil)
+	a.histImgNew.Set(nil)
+}
+
+// trimIdleMemory drops transient/off-screen caches when Treen is minimized,
+// hidden, or receives an OS memory warning, and returns freed pages to the OS.
+func (a *app) trimIdleMemory(forceGC bool) {
+	if !a.addDialogOpen.Peek() && len(a.ghRepos.Peek()) > 0 {
+		a.ghRepos.Set(nil)
+	}
+	if !a.branchPopOpen.Peek() {
+		if len(a.prs.Peek()) > 0 {
+			a.prs.Set(nil)
+		}
+		if len(a.prChecks.Peek()) > 0 {
+			a.prChecks.Set(map[int]*github.CheckSummary{})
+		}
+		if a.previewPR.Peek() != nil {
+			a.closePRPreview()
+		}
+	}
+	if !a.stashExpanded.Peek() && a.selectedStash.Peek() == "" && (a.stashDiff.Peek() != nil || len(a.stashFiles.Peek()) > 0) {
+		a.closeStashView()
+	}
+	if a.activeTab.Peek() == tabChanges {
+		a.releaseHistoryDiff()
+	} else {
+		a.releaseWorkingDiff()
+	}
+	if a.testMode {
+		return
+	}
+	now := time.Now()
+	a.mu.Lock()
+	shouldGC := forceGC || now.Sub(a.lastGCTrimAt) >= 30*time.Second
+	if shouldGC {
+		a.lastGCTrimAt = now
+	}
+	a.mu.Unlock()
+	if shouldGC {
+		go func() {
+			runtime.GC()
+			debug.FreeOSMemory()
+		}()
+	}
 }
 
 // refreshAll performs an explicit user-triggered refresh of the active
@@ -1222,14 +1339,24 @@ func (a *app) refreshAll() {
 }
 
 func (a *app) setActiveTab(idx int) {
+	prev := a.activeTab.Peek()
 	a.activeTab.Set(idx)
 	if a.activePath.Peek() == "" {
 		return
 	}
 	if idx == tabHistory {
+		if prev != tabHistory {
+			a.releaseWorkingDiff()
+		}
 		a.refreshHistory()
 		a.refreshCompareIfActive()
+		if cur := a.selectedCommit.Peek(); cur != "" && a.histDiff.Peek() == nil && a.histImgOld.Peek() == nil && a.histImgNew.Peek() == nil {
+			a.selectCommit(cur)
+		}
 	} else if idx == tabChanges {
+		if prev != tabChanges {
+			a.releaseHistoryDiff()
+		}
 		a.refreshStatus(false)
 	}
 }
@@ -1362,15 +1489,12 @@ func (a *app) reconcileSelectedFile(files []git.ChangedFile, unborn, forceReload
 			forceReload = true
 		} else {
 			a.selectedFile.Set("")
-			a.workDiff.Set(nil)
-			a.workDiffKey.Set("")
-			a.workDiffState = nil
-			a.workDiffErr.Set("")
-			a.workImgOld.Set(nil)
-			a.workImgNew.Set(nil)
-			a.hasLineSelection.Set(false)
+			a.releaseWorkingDiff()
 			return
 		}
+	}
+	if a.activeTab.Peek() != tabChanges {
+		return
 	}
 	a.loadWorkingDiffMode(*chosen, unborn, forceReload || a.workDiff.Peek() == nil)
 }
@@ -1405,8 +1529,47 @@ func fileDiffsEqual(a, b *git.FileDiff) bool {
 		a.OldSize == b.OldSize &&
 		a.NewSize == b.NewSize &&
 		a.Conflicts == b.Conflicts &&
-		bytes.Equal(a.OldBytes, b.OldBytes) &&
-		bytes.Equal(a.NewBytes, b.NewBytes)
+		a.OldHash == b.OldHash &&
+		a.NewHash == b.NewHash
+}
+
+// computeWorkDiffStamp returns a lightweight stat-only fingerprint for f and
+// reports whether skipping WorkingDiffScoped is safe (outside the 2-second
+// racily-clean mtime window, with a readable .git/index).
+func computeWorkDiffStamp(dir, headOID string, unborn bool, f git.ChangedFile, scope git.DiffScope) (workDiffStamp, bool) {
+	st := workDiffStamp{
+		dir:          dir,
+		headOID:      headOID,
+		unborn:       unborn,
+		path:         f.Path,
+		oldPath:      f.OldPath,
+		status:       f.Status,
+		indexCode:    f.IndexCode,
+		workTreeCode: f.WorkTreeCode,
+		scope:        scope,
+	}
+	idxInfo, err := os.Stat(filepath.Join(dir, ".git", "index"))
+	if err != nil {
+		return st, false
+	}
+	st.indexSize = idxInfo.Size()
+	st.indexModNano = idxInfo.ModTime().UnixNano()
+	now := time.Now()
+	if now.Sub(idxInfo.ModTime()) < 2*time.Second {
+		return st, false
+	}
+	full := filepath.Join(dir, filepath.FromSlash(f.Path))
+	if info, err := os.Stat(full); err == nil {
+		st.fileExists = true
+		st.fileSize = info.Size()
+		st.fileModNano = info.ModTime().UnixNano()
+		if now.Sub(info.ModTime()) < 2*time.Second {
+			return st, false
+		}
+	} else if !os.IsNotExist(err) {
+		return st, false
+	}
+	return st, true
 }
 
 func (a *app) loadWorkingDiff(f git.ChangedFile, unborn bool) {
@@ -1422,6 +1585,11 @@ func (a *app) loadWorkingDiffMode(f git.ChangedFile, unborn, forceRebuild bool) 
 	if scope != a.diffScope.Peek() {
 		a.diffScope.Set(scope)
 	}
+	headOID := a.status.Peek().HeadOID
+	stamp, skipSafe := computeWorkDiffStamp(dir, headOID, unborn, f, scope)
+	if !forceRebuild && skipSafe && a.workDiff.Peek() != nil && a.workDiffErr.Peek() == "" && stamp == a.lastWorkDiffStamp {
+		return
+	}
 	gen := a.diffGen.Add(1)
 	if forceRebuild {
 		a.workDiffLoading.Set(true)
@@ -1432,7 +1600,7 @@ func (a *app) loadWorkingDiffMode(f git.ChangedFile, unborn, forceRebuild bool) 
 		defer cancel()
 		d, err := a.git.WorkingDiffScoped(ctx, dir, f, unborn, scope)
 		a.post(func() {
-			if gen != a.diffGen.Load() || a.activePath.Peek() != dir || a.selectedFile.Peek() != f.Path {
+			if gen != a.diffGen.Load() || a.activePath.Peek() != dir || a.selectedFile.Peek() != f.Path || a.activeTab.Peek() != tabChanges {
 				return
 			}
 			a.workDiffLoading.Set(false)
@@ -1442,9 +1610,11 @@ func (a *app) loadWorkingDiffMode(f git.ChangedFile, unborn, forceRebuild bool) 
 				a.workDiffKey.Set("")
 				a.workImgOld.Set(nil)
 				a.workImgNew.Set(nil)
+				a.lastWorkDiffStamp = workDiffStamp{}
 				return
 			}
 			a.workDiffErr.Set("")
+			a.lastWorkDiffStamp = stamp
 			if !forceRebuild && fileDiffsEqual(a.workDiff.Peek(), d) {
 				return
 			}
@@ -1960,14 +2130,19 @@ func (a *app) refreshHistory() {
 							a.commitAnchor = list[0].Hash
 						}
 					}
-					a.selectCommit(list[0].Hash)
+					if a.activeTab.Peek() == tabHistory {
+						a.selectCommit(list[0].Hash)
+					} else {
+						// Keep selection synced without allocating off-screen commit diffs on Changes tab.
+						a.selectedCommit.Set(list[0].Hash)
+						a.releaseHistoryDiff()
+					}
 				} else {
 					a.selectedCommit.Set("")
-					a.commitFiles.Set(nil)
-					a.selectedHFile.Set("")
-					a.histDiff.Set(nil)
-					a.histDiffKey.Set("")
+					a.releaseHistoryDiff()
 				}
+			} else if cur != "" && a.activeTab.Peek() == tabHistory && a.histDiff.Peek() == nil && a.histImgOld.Peek() == nil && a.histImgNew.Peek() == nil && len(a.commitFiles.Peek()) == 0 {
+				a.selectCommit(cur)
 			}
 		})
 	}()
@@ -1989,7 +2164,7 @@ func (a *app) selectCommit(hash string) {
 		defer cancel()
 		files, err := a.git.CommitFiles(ctx, dir, hash)
 		a.post(func() {
-			if gen != a.hdiffGen.Load() || a.selectedCommit.Peek() != hash {
+			if gen != a.hdiffGen.Load() || a.selectedCommit.Peek() != hash || a.activeTab.Peek() != tabHistory {
 				return
 			}
 			if err != nil {
@@ -2017,7 +2192,7 @@ func (a *app) selectHistoryFile(hash string, f git.ChangedFile) {
 		defer cancel()
 		d, err := a.git.CommitDiff(ctx, dir, hash, f)
 		a.post(func() {
-			if gen != a.hdiffGen.Load() || a.selectedCommit.Peek() != hash {
+			if gen != a.hdiffGen.Load() || a.selectedCommit.Peek() != hash || a.activeTab.Peek() != tabHistory {
 				return
 			}
 			if err != nil {

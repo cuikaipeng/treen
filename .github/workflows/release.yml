@@ -77,7 +77,7 @@ jobs:
           mkdir -p "$APPDIR/usr/bin"
           cp build/linux-amd64/treen "$APPDIR/usr/bin/treen"
           chmod +x "$APPDIR/usr/bin/treen"
-          cp resources/icon.png "$APPDIR/treen.png"
+          cp icon/icon.png "$APPDIR/treen.png"
           ln -sf treen.png "$APPDIR/.DirIcon"
           cat > "$APPDIR/treen.desktop" <<'EOF'
           [Desktop Entry]

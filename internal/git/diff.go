@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +35,8 @@ type FileDiff struct {
 	NewText   string
 	OldBytes  []byte
 	NewBytes  []byte
+	OldHash   [32]byte
+	NewHash   [32]byte
 	OldSize   int64
 	NewSize   int64
 	Additions int
@@ -242,6 +245,8 @@ func populateDiffContent(d *FileDiff, oldBytes, newBytes []byte) {
 			d.Image = true
 			d.OldBytes = oldBytes
 			d.NewBytes = newBytes
+			d.OldHash = sha256.Sum256(oldBytes)
+			d.NewHash = sha256.Sum256(newBytes)
 			return
 		}
 	}

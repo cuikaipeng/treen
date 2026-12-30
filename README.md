@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./resources/icon.png" alt="Treen icon" width="96" height="96" />
+<img src="./icon/icon.png" alt="Treen icon" width="96" height="96" />
 
 # Treen
 
@@ -169,8 +169,7 @@ Treen integrates `mygo/plugins/updater` with both manual and automatic update ch
 │   ├── github/             # GitHub REST API, OAuth Device Flow, gh CLI integration
 │   └── store/              # Persistent repository list & user preferences
 ├── locales/                # English & Simplified Chinese localization catalogs
-├── resources/              # Cross-platform app icons (PNG)
-└── icon/                   # Compiled macOS Liquid Glass asset catalogs (Assets.car)
+└── icon/                   # Cross-platform app icon (PNG) & macOS Liquid Glass Assets.car
 ```
 
 ## Acknowledgments

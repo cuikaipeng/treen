@@ -11,7 +11,7 @@ Thumbs.db
 *.log
 
 # Local development-only app icons (mygo dev falls back to production icons)
-resources/icon-dev.png
+icon/icon-dev.png
 icon/Assets-dev.car
 
 # Secrets, signing & updater private keys
