@@ -3,6 +3,10 @@
 All notable changes to Treen will be documented in this file.
 `mygo build` reads each version's section when generating update release notes.
 
+## 0.1.11
+
+- Fix the macOS Liquid Glass app icon (`icon/Assets.car`) appearing inset as a smaller square tile inside the icon squircle in `v0.1.10`; rebuild with a full-bleed native `1024×1024` layer compiled with `actool --optimization space` so the icon matches the crisp full-bleed Crystal Light look while keeping the installer size savings.
+
 ## 0.1.10
 
 - **Smaller installers and app footprint**: remove the redundant bundled `Contents/Resources/icon.png` by moving the source icon to `icon/icon.png` and optimizing both the cross-platform PNG and compiled macOS Liquid Glass `Assets.car` (shrinking the macOS Apple Silicon `.dmg` from 12.8 MB to 10.2 MB and installed `Treen.app` from 28.9 MB to 26.6 MB with identical visual quality).
